@@ -18,7 +18,10 @@ BOT_TOKEN = os.environ.get("BOT_TOKEN", "REMOVED")
 ADMIN = int(os.environ.get("ADMIN", "123456789"))
 
 # Premium 4GB Renaming Client Config
-STRING_SESSION = os.environ.get("STRING_SESSION", "REMOVED")
+STRING_SESSION = os.environ.get("STRING_SESSION", "")
+
+# Heroku Dynamic Port
+PORT = int(os.environ.get("PORT", "8080"))
 
 # Log & Force Channel Config
 FORCE_SUBS = int(os.environ.get("FORCE_SUBS", "-1001234567890"))
