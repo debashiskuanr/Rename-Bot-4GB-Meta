@@ -1,10 +1,10 @@
 # Rename-Bot-4GB-Meta-main\bot.py
+import asyncio
 import logging
 import traceback
 from pyrogram import Client, idle
 from plugins.cb_data import app as Client2
 from config import *
-import pyrogram.utils
 
 # Set up logging
 logging.basicConfig(
@@ -13,8 +13,8 @@ logging.basicConfig(
 )
 logging.getLogger("pyrogram").setLevel(logging.ERROR)
 
-pyrogram.utils.MIN_CHAT_ID = -999999999999
-pyrogram.utils.MIN_CHANNEL_ID = -100999999999999
+# Kurigram already handles the newer (-100 + 13 digit) channel IDs, so the old
+# pyrogram.utils.MIN_CHAT_ID / MIN_CHANNEL_ID override is no longer needed.
 
 bot = Client("ZRenamer", bot_token=BOT_TOKEN, api_id=API_ID, api_hash=API_HASH, plugins=dict(root='plugins'))
 
@@ -23,33 +23,36 @@ async def notify_admins():
     try:
         await bot.send_message(
             chat_id=ADMIN,
-            text="✅ Bot started successfully on Heroku! Ready to rename files."
+            text="✅ Bot started successfully! Ready to rename files."
         )
         logging.info(f"Startup message sent to admin {ADMIN}")
     except Exception as e:
         logging.error(f"Failed to send startup message to admin {ADMIN}: {e}\n{traceback.format_exc()}")
 
-def main():
-    if STRING_SESSION:
-        apps = [Client2, bot]
+async def main():
+    # The premium (4GB) user client is only started when a string session is set.
+    apps = [Client2, bot] if STRING_SESSION else [bot]
+    started = []
+    try:
         for app in apps:
             try:
-                app.start()
-                logging.info(f"{app.name} started successfully")
+                await app.start()
             except Exception as e:
                 logging.error(f"Failed to start {app.name}: {e}\n{traceback.format_exc()}")
                 return
+            started.append(app)
+            logging.info(f"{app.name} started successfully")
         logging.info("✅ All clients started successfully")
-        bot.loop.run_until_complete(notify_admins())  # Send message to admins
-        idle()
-        for app in apps:
-            app.stop()
-        logging.info("🛑 All clients stopped gracefully")
-    else:
-        bot.run()
+        await notify_admins()
+        await idle()
+    finally:
+        for app in reversed(started):
+            await app.stop()
+        if started:
+            logging.info("🛑 All clients stopped gracefully")
 
 if __name__ == "__main__":
     try:
-        main()
+        asyncio.run(main())
     except Exception as e:
         logging.error(f"Bot crashed: {e}\n{traceback.format_exc()}")

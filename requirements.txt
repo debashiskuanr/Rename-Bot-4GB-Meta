@@ -1,6 +1,5 @@
-pyrofork==2.3.68
-tgcrypto
-pyromod
+kurigram==2.2.26
+TgCrypto-pyrofork
 humanize
 pymongo
 Pillow

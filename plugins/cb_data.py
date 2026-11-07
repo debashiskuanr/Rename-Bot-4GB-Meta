@@ -2,7 +2,7 @@
 import os
 from helper.progress import progress_for_pyrogram
 from pyrogram import Client, filters
-from pyrogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, ForceReply)
+from pyrogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, ForceReply, ReplyParameters)
 from hachoir.metadata import extractMetadata
 from hachoir.parser import createParser
 from helper.database import *
@@ -35,14 +35,12 @@ async def cancel(bot, update):
 
 @Client.on_callback_query(filters.regex('rename'))
 async def rename(bot, update):
-    date_fa = str(update.message.date)
-    pattern = '%Y-%m-%d %H:%M:%S'
-    date = int(time.mktime(time.strptime(date_fa, pattern)))
+    date = int(update.message.date.timestamp())
     chat_id = update.message.chat.id
     id = update.message.reply_to_message_id
     await update.message.delete()
-    await update.message.reply_text(f"__Please Enter The New Filename...__\n\n**Note :** Extension Not Required", reply_to_message_id=id,
-                                    reply_markup=ForceReply(True))
+    await update.message.answer(f"__Please Enter The New Filename...__\n\n**Note :** Extension Not Required", reply_parameters=ReplyParameters(message_id=id),
+                                reply_markup=ForceReply(True))
     dateupdate(chat_id, date)
 
 
@@ -73,7 +71,7 @@ async def doc(bot, update):
     except Exception as e:
         neg_used = used - int(file.file_size)
         used_limit(update.from_user.id, neg_used)
-        await ms.edit(e)
+        await ms.edit(str(e))
         return
     
     # Metadata Adding Code
@@ -145,7 +143,7 @@ async def doc(bot, update):
         except Exception as e:
             neg_used = used - int(file.file_size)
             used_limit(update.from_user.id, neg_used)
-            await ms.edit(e)
+            await ms.edit(str(e))
             os.remove(file_path)
             try:
                 if ph_path and os.path.exists(ph_path):
@@ -164,7 +162,7 @@ async def doc(bot, update):
         except Exception as e:
             neg_used = used - int(file.file_size)
             used_limit(update.from_user.id, neg_used)
-            await ms.edit(e)
+            await ms.edit(str(e))
             os.remove(file_path)
             return
 
@@ -197,7 +195,7 @@ async def vid(bot, update):
     except Exception as e:
         neg_used = used - int(file.file_size)
         used_limit(update.from_user.id, neg_used)
-        await ms.edit(e)
+        await ms.edit(str(e))
         return
     
     # Metadata Adding Code
@@ -304,7 +302,7 @@ async def vid(bot, update):
         except Exception as e:
             neg_used = used - int(file.file_size)
             used_limit(update.from_user.id, neg_used)
-            await ms.edit(e)
+            await ms.edit(str(e))
             os.remove(file_path)
             try:
                 if ph_path and os.path.exists(ph_path):
@@ -332,7 +330,7 @@ async def vid(bot, update):
         except Exception as e:
             neg_used = used - int(file.file_size)
             used_limit(update.from_user.id, neg_used)
-            await ms.edit(e)
+            await ms.edit(str(e))
             os.remove(file_path)
             return
 
@@ -362,7 +360,7 @@ async def aud(bot, update):
     except Exception as e:
         neg_used = used - int(file.file_size)
         used_limit(update.from_user.id, neg_used)
-        await ms.edit(e)
+        await ms.edit(str(e))
         return
     
     # Metadata Adding Code
@@ -422,7 +420,7 @@ async def aud(bot, update):
         except Exception as e:
             neg_used = used - int(file.file_size)
             used_limit(update.from_user.id, neg_used)
-            await ms.edit(e)
+            await ms.edit(str(e))
             os.remove(file_path)
             if ph_path and os.path.exists(ph_path):
                     os.remove(ph_path)
@@ -436,7 +434,7 @@ async def aud(bot, update):
             os.remove(file_path)
             
         except Exception as e:
-            await ms.edit(e)
+            await ms.edit(str(e))
             neg_used = used - int(file.file_size)
             used_limit(update.from_user.id, neg_used)
             os.remove(file_path)

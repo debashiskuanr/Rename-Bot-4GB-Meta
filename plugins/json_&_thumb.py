@@ -44,9 +44,9 @@ async def download_thumb(client, message):
     try:
         replied = message.reply_to_message
         if not replied or not replied.media:
-            return await message.reply("⚠️ Please reply to a media file first.")
+            return await message.answer("⚠️ Please reply to a media file first.")
 
-        ms = await message.reply("⏳ Downloading thumbnail...")
+        ms = await message.answer("⏳ Downloading thumbnail...")
 
         thumb_path = None
         if replied.photo:
@@ -58,13 +58,13 @@ async def download_thumb(client, message):
 
         if thumb_path:
             await ms.edit("📤 Uploading thumbnail...")
-            await message.reply_photo(thumb_path, caption="🖼 Here is the thumbnail")
+            await message.answer_photo(thumb_path, caption="🖼 Here is the thumbnail")
             os.remove(thumb_path)
             await ms.delete()
         else:
             await ms.edit("⚠️ No thumbnail available for this media.")
     except Exception as e:
-        await message.reply(f"⚠️ Error: {e}")
+        await message.answer(f"⚠️ Error: {e}")
 
 
 # ------------------- GET COVER FUNCTION LOGIC ------------------- #
@@ -73,36 +73,32 @@ async def download_cover(client, message):
         print("This is in Download cover , Message object :: \n",message)
         replied = message.reply_to_message
         if not replied or not replied.media:
-            return await message.reply("⚠️ Please reply to a media file first.")
+            return await message.answer("⚠️ Please reply to a media file first.")
 
-        ms = await message.reply("⏳ Downloading Cover...")
+        ms = await message.answer("⏳ Downloading Cover...")
 
         cover_path = None
 
-        if replied.video and replied.video.cover:
-            cover_path = await client.download_media(replied.video.cover.file_id, file_name="thumb.jpg")
+        if replied.video and replied.video.video_cover:
+            cover_path = await client.download_media(replied.video.video_cover.file_id, file_name="thumb.jpg")
         elif replied.photo:
-            await message.reply_text(f"This is not a Video File", 
-                reply_to_message_id = replied.id
-            )
+            await replied.reply(f"This is not a Video File")
             return
         elif replied.document and replied.document:
-            await message.reply_text(f"This is not a Video File", 
-                reply_to_message_id = replied.id
-            )
+            await replied.reply(f"This is not a Video File")
             return
         else:
-            await message.reply("⚠️ Unknow error ocuured at downloading or detecting the cover.")
+            await message.answer("⚠️ Unknow error ocuured at downloading or detecting the cover.")
 
         if cover_path:
             await ms.edit("📤 Uploading Cover...")
-            await message.reply_photo(cover_path, caption="🖼 Here is the Cover")
+            await message.answer_photo(cover_path, caption="🖼 Here is the Cover")
             os.remove(cover_path)
             await ms.delete()
         else:
             await ms.edit("⚠️ No cover available for this media.")
     except Exception as e:
-        await message.reply(f"⚠️ Error: {e}")
+        await message.answer(f"⚠️ Error: {e}")
 
 
 # ------------------- JSON FUNCTION LOGIC ------------------- #
@@ -153,7 +149,7 @@ async def jsondump(client, message):
         json_str = json.dumps(msg_dict, indent=2, ensure_ascii=False)
 
         for i in range(0, len(json_str), 4000):
-            await message.reply_text(
+            await message.reply(
                 f"<pre>{json_str[i:i+4000]}</pre>",
                 parse_mode=ParseMode.HTML
             )

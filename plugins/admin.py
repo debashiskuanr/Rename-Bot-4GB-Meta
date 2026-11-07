@@ -15,10 +15,10 @@ async def warn(c, m):
         try:
             user_id = m.text.split(' ', 2)[1]
             reason = m.text.split(' ', 2)[2]
-            await m.reply_text("User Notfied Sucessfully 😁")
+            await m.answer("User Notfied Sucessfully 😁")
             await c.send_message(chat_id=int(user_id), text=reason)
         except:
-            await m.reply_text("User Not Notfied Sucessfully 😔")
+            await m.answer("User Not Notfied Sucessfully 😔")
             
             
 
@@ -31,7 +31,7 @@ async def buypremium(bot, message):
         [InlineKeyboardButton("✖️ Cancel ✖️",callback_data = "cancel")]
         ])
         
-    await message.reply_text("🦋 Select Plan To Upgrade...", quote=True, reply_markup=button)
+    await message.reply("🦋 Select Plan To Upgrade...", reply_markup=button)
     
     
 
@@ -43,7 +43,7 @@ async def ceasepremium(bot, message):
         [InlineKeyboardButton("✖️ Cancel ✖️",callback_data = "cancel")]
         ])
 	
-    await message.reply_text("😁 Power Cease Mode...", quote=True, reply_markup=button)
+    await message.reply("😁 Power Cease Mode...", reply_markup=button)
 
 
 
@@ -54,7 +54,7 @@ async def resetpower(bot, message):
         InlineKeyboardButton("❌ No",callback_data = "cancel")]
         ])
         
-    await message.reply_text(text=f"Do You Really Want To Reset Daily Limit To Default Data Limit 2GB ?", quote=True, reply_markup=button)
+    await message.reply(text=f"Do You Really Want To Reset Daily Limit To Default Data Limit 2GB ?", reply_markup=button)
     
     
     
@@ -69,7 +69,7 @@ async def vip1(bot,update):
     usertype(int(user_id),"🪙 Basic")
     addpre(int(user_id))
     await update.message.edit("Added Successfully To Premium Upload Limit 20 GB")
-    await bot.send_message(user_id, f"Hey {update.from_user.mention} \n\nYou Are Upgraded To <b>🪙 Basic</b>. Check Your Plan Here /myplan")
+    await bot.send_message(int(user_id), f"Hey {update.from_user.mention} \n\nYou Are Upgraded To <b>🪙 Basic</b>. Check Your Plan Here /myplan")
 
 
 
@@ -82,7 +82,7 @@ async def vip2(bot,update):
     usertype(int(user_id),"⚡ Standard")
     addpre(int(user_id))
     await update.message.edit("Added Successfully To Premium Upload Limit 50 GB")
-    await bot.send_message(user_id, f"Hey {update.from_user.mention} \n\nYou Are Upgraded To <b>⚡ Standard</b>. Check Your Plan Here /myplan")
+    await bot.send_message(int(user_id), f"Hey {update.from_user.mention} \n\nYou Are Upgraded To <b>⚡ Standard</b>. Check Your Plan Here /myplan")
 
 
 
@@ -95,7 +95,7 @@ async def vip3(bot,update):
     usertype(int(user_id),"💎 Pro")
     addpre(int(user_id))
     await update.message.edit("Added Successfully To Premium Upload Limit 100 GB")
-    await bot.send_message(user_id, f"Hey {update.from_user.mention} \n\nYou Are Upgraded To <b>💎 Pro</b>. Check Your Plan Here /myplan")
+    await bot.send_message(int(user_id), f"Hey {update.from_user.mention} \n\nYou Are Upgraded To <b>💎 Pro</b>. Check Your Plan Here /myplan")
 
 
 
@@ -111,7 +111,7 @@ async def cp1(bot,update):
     usertype(int(user_id),"⚠️ Account Downgraded")
     addpre(int(user_id))
     await update.message.edit("Added Successfully To Upload Limit 2GB")
-    await bot.send_message(user_id, f"Hey {update.from_user.mention} \n\nYou Are Downgraded To Cease <b>Limit 2GB</b>. Check Your Plan Here /myplan \n\n<b>Contact Admin :</b> @FIlmyswapAdmin")
+    await bot.send_message(int(user_id), f"Hey {update.from_user.mention} \n\nYou Are Downgraded To Cease <b>Limit 2GB</b>. Check Your Plan Here /myplan \n\n<b>Contact Admin :</b> @FIlmyswapAdmin")
 
 
 
@@ -124,7 +124,7 @@ async def cp2(bot,update):
     usertype(int(user_id),"⚠️ Account Downgraded")
     addpre(int(user_id))
     await update.message.edit("Added Successfully To Upload Limit 0GB")
-    await bot.send_message(user_id, f"Hey {update.from_user.mention} \n\nYou Are Downgraded To Cease <b>Limit 0GB</b>. Check Your Plan Here /myplan \n\n<b>Contact Admin :</b> @FIlmyswapAdmin")
+    await bot.send_message(int(user_id), f"Hey {update.from_user.mention} \n\nYou Are Downgraded To Cease <b>Limit 0GB</b>. Check Your Plan Here /myplan \n\n<b>Contact Admin :</b> @FIlmyswapAdmin")
 
 
 
@@ -139,5 +139,5 @@ async def dft(bot,update):
     usertype(int(user_id),"🆓 Free")
     addpre(int(user_id))
     await update.message.edit("Daily Data Limit Has Been Reset Successfully.\n\nThis Account Has Default 2GB Remaining Capacity")
-    await bot.send_message(user_id, f"Hey {update.from_user.mention} \n\nYour Daily Data Limit Has Been Reset Successfully. Check Your Plan Here /myplan\n\n<b>Contact Admin :</b> @FIlmyswapAdmin")
+    await bot.send_message(int(user_id), f"Hey {update.from_user.mention} \n\nYour Daily Data Limit Has Been Reset Successfully. Check Your Plan Here /myplan\n\n<b>Contact Admin :</b> @FIlmyswapAdmin")
 

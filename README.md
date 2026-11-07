@@ -21,11 +21,19 @@
 * `LOG_CHANNEL` - Bot Logs Channel To Sending User Data & 4GB Premium Client To Use, Id Must Startswith -100 & Make Sure Bot Is Admin In This Channel
 * `DATABASE_URL` - Mongo Database URL From <a href="https://cloud.mongodb.com" target="/blank">Mongo DB</a>
 * `DATABASE_NAME`  - Your Mongo Database Name From Mongo DB (Optional)
-* `FORCE_SUBS` - Your Force Subscribe Channel Username Without @ (Optional)
+* `FORCE_SUBS` - Your Force Subscribe Channel Username Without @ Or Its Numeric ID (Optional)
 * `START_PIC` - Your Bot Start Command Pic (Optional)
-* `STRING_SESSION` - Premium 4GB Client Pyrogram v2 String Session, You Can Get It From <a href="https://t.me/FS_StringGenRobot" target="/blank">String Gen Bot</a> (Optional)
+* `STRING_SESSION` - Premium 4GB Client Pyrogram v2 / Kurigram String Session, You Can Get It From <a href="https://t.me/FS_StringGenRobot" target="/blank">String Gen Bot</a> Or By Running `python3 string_generator.py` (Optional)
 </b>
 </details>
+
+
+
+### 📚 LIBRARY
+
+This bot runs on <a href="https://github.com/KurimuzonAkuma/pyrogram" target="/blank">Kurigram</a> (a maintained Pyrogram fork, imported as `pyrogram`) with Python 3.10 or newer (3.12 recommended). Existing Pyrogram v2 string sessions keep working.
+
+Do not install `pyrogram`, `pyrofork` or `pyromod` next to it: they all provide the same `pyrogram` module and overwrite each other.
 
 
 

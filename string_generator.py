@@ -1,5 +1,6 @@
-# Note (reqirements)
-# use "pip install -U pyrogram"
+# Note (requirements)
+# use "pip install -U kurigram TgCrypto-pyrofork python-dotenv"
+# The generated string is a Pyrogram v2 session string, which kurigram reads.
 
 import os
 from dotenv import load_dotenv

@@ -24,7 +24,7 @@ async def donatecm(bot,message):
     keybord = InlineKeyboardMarkup([
         [InlineKeyboardButton("🦋 Admin",url = "https://t.me/CallAdminRobot"),
         InlineKeyboardButton("✖️ Close",callback_data = "cancel") ]])
-    await message.reply_text(text = text,reply_markup = keybord)    
+    await message.answer(text = text,reply_markup = keybord)    
 
 
 
@@ -33,7 +33,7 @@ async def admincm(bot,message):
     text = script.ADMIN_TXT
     keybord = InlineKeyboardMarkup([
         [InlineKeyboardButton("✖️ Close ✖️",callback_data = "cancel") ]])
-    await message.reply_text(text = text,reply_markup = keybord)    
+    await message.answer(text = text,reply_markup = keybord)    
 
 
 

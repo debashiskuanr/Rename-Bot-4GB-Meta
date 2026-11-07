@@ -1,7 +1,7 @@
 # plugins\filedetect.py
 from pyrogram import Client, filters
 from pyrogram.enums import MessageMediaType
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ForceReply
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ForceReply, ReplyParameters
 
 
 
@@ -35,7 +35,7 @@ async def refunc(client, message):
             button.append([
                 InlineKeyboardButton("🎵 𝗔𝘂𝗱𝗶𝗼", callback_data = "upload_audio")
             ])
-        button.append(
+        button.extend([
             [
                 InlineKeyboardButton("🖼 𝗗𝗼𝘄𝗻𝗹𝗼𝗮𝗱 𝗧𝗵𝘂𝗺𝗯", callback_data="getthumb"),
                 InlineKeyboardButton("🖼  𝗗𝗼𝘄𝗻𝗹𝗼𝗮𝗱 𝗖𝗼𝘃𝗲𝗿", callback_data="getcover")
@@ -43,11 +43,11 @@ async def refunc(client, message):
             [
                 InlineKeyboardButton("✖️ 𝗖𝗮𝗻𝗰𝗲𝗹", callback_data="cancel")
             ]
-        )
+        ])
 
-        await message.reply(
+        await message.answer(
             text=f"**Select The Output File Type**\n\n**File Name :-** `{new_name}`",
-            reply_to_message_id=file.id,
+            reply_parameters=ReplyParameters(message_id=file.id),
             reply_markup=InlineKeyboardMarkup(button)
         )
 

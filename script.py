@@ -19,7 +19,7 @@ class script(object):
 
     ABOUT_TXT = """<b>🤖 My Name :</b> {}
 <b>📝 Language :</b> <a href='https://python.org'>Python 3</a>
-<b>📚 Library :</b> <a href='https://pyrogram.org'>Pyrogram 2.0</a>
+<b>📚 Library :</b> <a href='https://github.com/KurimuzonAkuma/pyrogram'>Kurigram</a>
 <b>🚀 Server :</b> <a href='https://heroku.com'>Heroku</a>
 <b>📢 Channel :</b> <a href='https://t.me/FilmyswapBots'>Filmyswap Botz</a>
 <b>🧑‍💻 Developer :</b> <a href='https://t.me/FilmyswapAdmin'>Filmyswap Developer</a>
