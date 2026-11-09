@@ -9,7 +9,7 @@ from helper.database import uploadlimit, usertype, addpre, find_one
 
 
 
-@Client.on_message(filters.private & filters.user(ADMIN) & filters.command(["warn"]))
+@Client.on_message(filters.private & filters.user(ADMINS) & filters.command(["warn"]))
 async def warn(c, m):
     if len(m.command) >= 3:
         try:
@@ -22,7 +22,7 @@ async def warn(c, m):
             
             
 
-@Client.on_message(filters.private & filters.user(ADMIN) & filters.command(["addpremium"]))
+@Client.on_message(filters.private & filters.user(ADMINS) & filters.command(["addpremium"]))
 async def buypremium(bot, message):
     print("📌Add premium Command.", message)
     # Split by spaces (all parts)
@@ -76,7 +76,7 @@ async def buypremium(bot, message):
     
     
 
-@Client.on_message((filters.channel | filters.private) & filters.user(ADMIN) & filters.command(["ceasepower"]))
+@Client.on_message((filters.channel | filters.private) & filters.user(ADMINS) & filters.command(["ceasepower"]))
 async def ceasepremium(bot, message):
     button = InlineKeyboardMarkup([
         [InlineKeyboardButton("Limit 1GB", callback_data="cp1"),
@@ -88,7 +88,7 @@ async def ceasepremium(bot, message):
 
 
 
-@Client.on_message((filters.channel | filters.private) & filters.user(ADMIN) & filters.command(["resetpower"]))
+@Client.on_message((filters.channel | filters.private) & filters.user(ADMINS) & filters.command(["resetpower"]))
 async def resetpower(bot, message):
     button = InlineKeyboardMarkup([
         [InlineKeyboardButton("✅ Yes",callback_data = "dft"),

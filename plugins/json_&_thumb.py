@@ -24,11 +24,8 @@ async def jsondump_callback(client, update):
 # -------------------- COMMAND -------------------- #
 @Client.on_message(filters.private & filters.command("get_thumb"))
 async def get_thumb_command(client, message):
-    try:
-        print("get_thumb command is trigered.")
-        print("This is the message object when get_thumb command is send ::",message)
-    except Exception as e:
-        print("⚠️ Error !! ::",e)
+    await download_thumb(client, message)
+
 
 @Client.on_message(filters.private & filters.command("get_cover"))
 async def get_cover_command(client, message):

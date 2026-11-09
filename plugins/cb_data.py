@@ -30,6 +30,17 @@ app = Client("VickyBotz", api_id=API_ID, api_hash=API_HASH, session_string=STRIN
 
 
 
+
+def _cleanup(*paths):
+    """Delete temp files (downloads / Metadata copies) and ignore ones that are already gone."""
+    for p in paths:
+        try:
+            if p and os.path.exists(p):
+                os.remove(p)
+        except OSError as e:
+            print("Cleanup failed for", p, e)
+
+
 @Client.on_callback_query(filters.regex('cancel'))
 async def cancel(bot, update):
     await update.answer("Piracy is Crime...", show_alert=False)
@@ -128,7 +139,8 @@ async def vid(bot, update):
     if _bool_metadata:
         metadata = find(int(message.chat.id))[3]
         metadata_path = f"Metadata/{new_filename}"
-        await add_metadata(path, metadata_path, metadata, ms)
+        if not await add_metadata(path, metadata_path, metadata, ms):
+            _bool_metadata = False
     else:
         await ms.edit("🚀 Mode Changing...  ⚡")
 
@@ -228,15 +240,14 @@ async def vid(bot, update):
 
             from_chat = filw.chat.id
             mg_id = filw.id
-            time.sleep(2)
+            await asyncio.sleep(2)
             await bot.copy_message(update.from_user.id, from_chat, mg_id)
             
-            os.remove(file_path)
+            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
 
             try:
                 if ph_path and os.path.exists(ph_path):
                     os.remove(ph_path)
-                    os.remove(metadata_path if _bool_metadata else final_path)
                     await ms.delete()
             except:
                 pass
@@ -245,7 +256,7 @@ async def vid(bot, update):
             neg_used = used - int(file.file_size)
             used_limit(update.from_user.id, neg_used)
             await ms.edit(str(e))
-            os.remove(file_path)
+            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
             try:
                 if ph_path and os.path.exists(ph_path):
                     os.remove(ph_path)
@@ -269,14 +280,14 @@ async def vid(bot, update):
                 progress_args=("🚀 Try To Uploading...  ⚡", ms, c_time)
             )
             print("File Path :: ",file_name)
-            # os.remove(file_path)
+            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None, ph_path)
             await ms.delete()
             
         except Exception as e:
             neg_used = used - int(file.file_size)
             used_limit(update.from_user.id, neg_used)
             await ms.edit(str(e))
-            os.remove(file_path)
+            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
             return
 
 
@@ -319,7 +330,8 @@ async def doc(bot, update):
     if _bool_metadata:
         metadata = find(int(message.chat.id))[3]
         metadata_path = f"Metadata/{new_filename}"
-        await add_metadata(path, metadata_path, metadata, ms)
+        if not await add_metadata(path, metadata_path, metadata, ms):
+            _bool_metadata = False
     else:
         await ms.edit("🚀 Mode Changing...  ⚡")
 
@@ -353,7 +365,7 @@ async def doc(bot, update):
         ph_path = await bot.download_media(thumb)
         Image.open(ph_path).convert("RGB").save(ph_path)
         img = Image.open(ph_path)
-        img.resize((320, 320))
+        img = img.resize((320, 320))
         img.save(ph_path, "JPEG")
         c_time = time.time()
 
@@ -375,11 +387,11 @@ async def doc(bot, update):
             )
             from_chat = filw.chat.id
             mg_id = filw.id
-            time.sleep(2)
+            await asyncio.sleep(2)
             await bot.copy_message(update.from_user.id, from_chat, mg_id)
             await ms.delete()
             
-            os.remove(file_path)
+            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
             try:
                 if ph_path and os.path.exists(ph_path):
                     os.remove(ph_path)
@@ -391,7 +403,7 @@ async def doc(bot, update):
             neg_used = used - int(file.file_size)
             used_limit(update.from_user.id, neg_used)
             await ms.edit(str(e))
-            os.remove(file_path)
+            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
             try:
                 if ph_path and os.path.exists(ph_path):
                     os.remove(ph_path)
@@ -412,13 +424,13 @@ async def doc(bot, update):
             )
             await ms.delete()
             
-            os.remove(file_path)
+            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
             
         except Exception as e:
             neg_used = used - int(file.file_size)
             used_limit(update.from_user.id, neg_used)
             await ms.edit(str(e))
-            os.remove(file_path)
+            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
             return
 
 
@@ -458,7 +470,8 @@ async def aud(bot, update):
     if _bool_metadata:
         metadata = find(int(message.chat.id))[3]
         metadata_path = f"Metadata/{new_filename}"
-        await add_metadata(path, metadata_path, metadata, ms)
+        if not await add_metadata(path, metadata_path, metadata, ms):
+            _bool_metadata = False
     else:
         await ms.edit("🚀 Mode Changing...  ⚡")
         
@@ -494,7 +507,7 @@ async def aud(bot, update):
         ph_path = await bot.download_media(thumb)
         Image.open(ph_path).convert("RGB").save(ph_path)
         img = Image.open(ph_path)
-        img.resize((320, 320))
+        img = img.resize((320, 320))
         img.save(ph_path, "JPEG")
         await ms.edit("🚀 Try To Upload...  ⚡")
         c_time = time.time()
@@ -511,7 +524,7 @@ async def aud(bot, update):
             )
             await ms.delete()
             
-            os.remove(file_path)
+            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
             if ph_path and os.path.exists(ph_path):
                     os.remove(ph_path)
             
@@ -519,7 +532,7 @@ async def aud(bot, update):
             neg_used = used - int(file.file_size)
             used_limit(update.from_user.id, neg_used)
             await ms.edit(str(e))
-            os.remove(file_path)
+            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
             if ph_path and os.path.exists(ph_path):
                     os.remove(ph_path)
     else:
@@ -537,13 +550,13 @@ async def aud(bot, update):
             )
             await ms.delete()
             
-            os.remove(file_path)
+            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
             
         except Exception as e:
             await ms.edit(str(e))
             neg_used = used - int(file.file_size)
             used_limit(update.from_user.id, neg_used)
-            os.remove(file_path)
+            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
 
 
 

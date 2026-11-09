@@ -9,7 +9,7 @@ from config import *
 
 
 
-@Client.on_message(filters.private & filters.user(ADMIN) & filters.command(["broadcast"]))
+@Client.on_message(filters.private & filters.user(ADMINS) & filters.command(["broadcast"]))
 async def broadcast(bot, message):
     if (message.reply_to_message):
         ms = await message.answer("Getting All IDs From Database. Please Wait...")
@@ -20,10 +20,14 @@ async def broadcast(bot, message):
         await ms.edit(f"Starting Broadcast... \n\nSending Message To {tot} Users")
         for id in ids:
             try:
-                time.sleep(1)
-                await message.reply_to_message.copy(id)
+                await asyncio.sleep(1)
+                try:
+                    await message.reply_to_message.copy(id)
+                except FloodWait as e:
+                    await asyncio.sleep(e.value)
+                    await message.reply_to_message.copy(id)
                 success += 1
-            except:
+            except Exception:
                 failed += 1
                 delete({"_id": id})
                 pass

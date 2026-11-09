@@ -36,7 +36,7 @@ async def query_metadata(bot: Client, query: CallbackQuery):
         _bool = data.split('_')[1]
         user_metadata = find(int(query.message.chat.id))[3]
 
-        if bool(eval(_bool)):
+        if _bool == '1':
             setmeta(int(query.message.chat.id), bool_meta=False)
             await query.message.edit(f"**Your Current Metadata :-**\n\n➜ `{user_metadata}` ", reply_markup=InlineKeyboardMarkup(OFF))
 

@@ -11,7 +11,7 @@ botid = token.split(':')[0]
 
 
 
-@Client.on_message(filters.private & filters.user(ADMIN)  & filters.command(["users"]))
+@Client.on_message(filters.private & filters.user(ADMINS)  & filters.command(["users"]))
 async def users(client,message):
     botdata(int(botid))
     data = find_one(int(botid))
@@ -26,7 +26,7 @@ async def users(client,message):
 	
     
     
-@Client.on_message(filters.private & filters.user(ADMIN)  & filters.command(["allids"]))
+@Client.on_message(filters.private & filters.user(ADMINS)  & filters.command(["allids"]))
 async def allids(client,message):
     botdata(int(botid))
     data = find_one(int(botid))

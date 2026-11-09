@@ -152,7 +152,7 @@ Flood Control Is Active So Please Wait For {ltime}</b>
         file_id = file.file_id
         value = 2147483648
 
-        used_ = find_one(message.from_user.id)
+        used_ = find_one(user_id)
         used = used_["used_limit"]
         limit = used_["uploadlimit"]
 
@@ -162,8 +162,8 @@ Flood Control Is Active So Please Wait For {ltime}</b>
             today = date_.today()
             pattern = '%Y-%m-%d'
             epcho = int(time.mktime(time.strptime(str(today), pattern)))
-            daily_(message.from_user.id, epcho)
-            used_limit(message.from_user.id, 0)
+            daily_(user_id, epcho)
+            used_limit(user_id, 0)
 
         remain = limit - used
 
@@ -249,8 +249,8 @@ __What Do You Want Me To Do With This File ?__
                     total_size(int(botid), prsize, file.file_size)
 
                 else:
-                    uploadlimit(message.from_user.id, 2147483648)
-                    usertype(message.from_user.id, "Free")
+                    uploadlimit(user_id, 2147483648)
+                    usertype(user_id, "Free")
 
                     await message.reply_text(
                         f"Your Plan Expired On {buy_date}"
@@ -278,8 +278,8 @@ Upgrade Your Plan To Rename Files Larger Than 2GB.
             if buy_date:
                 pre_check = check_expi(buy_date)
                 if pre_check is False:
-                    uploadlimit(message.from_user.id, 2147483648)
-                    usertype(message.from_user.id, "Free")
+                    uploadlimit(user_id, 2147483648)
+                    usertype(user_id, "Free")
 
             filesize = humanize.naturalsize(file.file_size)
             fileid = file.file_id
