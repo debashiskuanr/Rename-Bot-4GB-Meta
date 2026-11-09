@@ -32,7 +32,7 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "REMOVED")
 DATABASE_NAME = "renameBot"
 
 # Other Variables Config
-START_PIC = os.environ.get("START_PIC", "https://ibb.co/mrfjj8KW")
+START_PIC = os.environ.get("START_PIC", "https://postimg.cc/zHRXGsGc")
 
 # SHORTNER_URL = os.environ.get("SHORTNER_URL", "")
 # SHORTNER_API = os.environ.get("SHORTNER_API", "")
