@@ -39,6 +39,15 @@ Click a button to deploy the branch you want:
   </a>
 </p>
 
+### 🚀 Deploy to Google Colab
+Click a button to deploy the branch you want:
+
+<p>
+  <a href="https://colab.research.google.com/github/debashiskuanr/Rename-Bot-4GB-Meta/blob/v1.2-dev/Deploy_to_Colab_Rename_Bot.ipynb">
+    <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Deploy v1.2-dev"/>
+  </a>
+</p>
+
 <b><details><summary>Tap On Me For Deply To Heroku</summary>
 
  - Deploy To Heroku
@@ -95,6 +104,7 @@ upgrade - To View All Plans With Price List.
 <b><details><summary>Tap On Me For Admin Commands</summary>
 
 ```
+generate_session - Generate Pyrogram Session [Admins Only].
 users - Use This Command To See Total Users [Admins Only].
 allids - Use This Command To See All Users IDs List [Admins Only].
 broadcast - Message Broadcast Command [Admins Only].
