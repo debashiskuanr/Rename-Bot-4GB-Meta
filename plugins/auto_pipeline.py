@@ -1,0 +1,366 @@
+# plugins/auto_pipeline.py
+"""Admin commands for the auto pipeline (source channel -> rename/clean -> destination channel).
+
+/newpipe  create a pipeline           /pipes      list, pause/resume, change, delete
+/pipeset  change a pipeline setting   /queue      queue status
+/pause /resume                        /skip [job] /retry [job|all] /clearfailed
+/backfill <pipe> <from_msg_id> <to_msg_id>
+"""
+import asyncio
+import html
+import re
+
+from pyrogram import Client, StopPropagation, enums, filters
+from pyrogram.errors import ChannelPrivate, PeerIdInvalid, UserNotParticipant
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, MessageOriginChannel
+
+from config import ADMINS
+from helper import auto_worker
+from helper import queue_db as qdb
+from helper.ask import ask
+from helper.name_cleaner import render_name
+from helper.progress import humanbytes
+
+ADMIN_ONLY = filters.private & filters.user(ADMINS)
+MEDIA = filters.video | filters.document | filters.audio
+SAMPLE_NAME = "[Join @OldChannel] Movie.Name.2024.1080p.WEB-DL.DD+5.1.H.264-www.site.com.mkv"
+
+
+# ------------------------------------------------------------------ listener (bot account)
+
+@Client.on_message(filters.channel & MEDIA, group=-2)
+async def bot_channel_post(bot, message):
+    """Runs before the manual renamer (group 0). Pipeline channels never get the manual
+    "What do you want me to do with this file?" prompt."""
+    await auto_worker.handle_post(message, "bot")
+    if auto_worker.is_pipeline_chat(message.chat.id):
+        raise StopPropagation
+
+
+# ------------------------------------------------------------------ helpers
+
+def esc(text):
+    return html.escape(str(text if text is not None else ""))
+
+
+async def _resolve_channel(client, answer):
+    """Accept a forwarded post, @username, t.me link or numeric id. Returns a Chat or raises ValueError."""
+    ref = None
+    origin = getattr(answer, "forward_origin", None)
+    if isinstance(origin, MessageOriginChannel):
+        ref = origin.chat.id
+    elif answer.text:
+        text = answer.text.strip()
+        m = re.search(r"(?:t\.me/|telegram\.me/)(?!c/)([\w\d_]+)", text)
+        if m:
+            ref = m.group(1)
+        elif re.fullmatch(r"-?\d+", text):
+            ref = int(text)
+        else:
+            ref = text.lstrip("@")
+    if ref is None:
+        raise ValueError("Forward a post from the channel, or send its @username or ID.")
+    try:
+        chat = await client.get_chat(ref)
+    except (PeerIdInvalid, KeyError, ValueError):
+        await auto_worker.warm_peers(client)  # the session may not have seen this channel yet
+        try:
+            chat = await client.get_chat(ref)
+        except Exception:
+            raise ValueError("That account can't see this channel. Make sure it has joined the channel.")
+    except ChannelPrivate:
+        raise ValueError("That channel is private and the account isn't a member.")
+    if chat.type != enums.ChatType.CHANNEL:
+        raise ValueError("That's not a channel.")
+    return chat
+
+
+class _UserCancelled(Exception):
+    pass
+
+
+async def _ask(bot, chat_id, text, timeout=180):
+    answer = await ask(bot, chat_id=chat_id, text=text, timeout=timeout)
+    if answer.text and answer.text.strip().lower() in ("/cancel", "cancel"):
+        raise _UserCancelled
+    return answer
+
+
+def _pipe_text(p):
+    meta = "from your /metadata" if p.get("metadata_text") is None else (esc(p["metadata_text"]) or "off (only wipe old metadata)")
+    cap = "from your /set_caption" if p.get("caption_template") is None else esc(p["caption_template"])
+    state = "✅ on" if p.get("enabled", True) else "⏸ paused"
+    account = "premium account (4GB)" if p.get("client") == "user" else "bot (2GB)"
+    return (
+        f"<b>#{p['pid']} • {esc(p['name'])}</b>  {state}\n"
+        f"<b>Source:</b> {esc(p['source_title'])} (<code>{p['source_id']}</code>)\n"
+        f"<b>Destination:</b> {esc(p['dest_title'])} (<code>{p['dest_id']}</code>)\n"
+        f"<b>Account:</b> {account}\n"
+        f"<b>Rename:</b> {p.get('rename_mode', 'clean')} • template <code>{esc(p.get('rename_template', '{name}'))}</code>\n"
+        f"<b>Metadata:</b> {meta}\n"
+        f"<b>Caption:</b> {cap}\n"
+        f"<b>Upload as:</b> {p.get('upload_as', 'auto')}"
+    )
+
+
+def _pipe_buttons(p):
+    pid = p["pid"]
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("⏸ Pause" if p.get("enabled", True) else "▶️ Resume", callback_data=f"pp:tog:{pid}"),
+         InlineKeyboardButton(f"📤 Upload: {p.get('upload_as', 'auto')}", callback_data=f"pp:up:{pid}")],
+        [InlineKeyboardButton(f"✏️ Rename: {p.get('rename_mode', 'clean')}", callback_data=f"pp:ren:{pid}"),
+         InlineKeyboardButton("🗑 Delete", callback_data=f"pp:del:{pid}")],
+    ])
+
+
+# ------------------------------------------------------------------ /newpipe
+
+@Client.on_message(ADMIN_ONLY & filters.command("newpipe"))
+async def new_pipe(bot, message):
+    kind = "user" if auto_worker._user else "bot"
+    client = auto_worker.client_for(kind)
+    who = "your premium account" if kind == "user" else "this bot"
+    uid = message.from_user.id
+    try:
+        answer = await _ask(bot, uid,
+            "<b>🆕 New auto pipeline</b>\n\n<b>Step 1/3 – Source channel</b>\n"
+            f"Forward any post from the channel to watch, or send its @username or ID.\n"
+            f"{who.capitalize()} must {'be a member' if kind == 'user' else 'be an admin'} there.\n\n/cancel to stop.")
+        source = await _resolve_channel(client, answer)
+        if not await auto_worker.can_read(client, source.id, is_bot=(kind == "bot")):
+            return await message.reply(f"❌ {who.capitalize()} can't read <b>{esc(source.title)}</b>. "
+                                       f"{'Join the channel' if kind == 'user' else 'Make the bot an admin'} and try again.")
+
+        answer = await _ask(bot, uid,
+            f"✅ Source: <b>{esc(source.title)}</b>\n\n<b>Step 2/3 – Destination channel</b>\n"
+            f"Forward a post from it, or send its @username or ID. {who.capitalize()} must be an admin with "
+            "permission to post there.")
+        dest = await _resolve_channel(client, answer)
+        if dest.id == source.id:
+            return await message.reply("❌ Source and destination must be different channels.")
+        if not await auto_worker.can_post(client, dest.id):
+            return await message.reply(f"❌ {who.capitalize()} can't post in <b>{esc(dest.title)}</b>. "
+                                       "Make it an admin with 'Post messages' and try again.")
+        for p in await qdb.list_pipelines():
+            # A destination that is also a source could make files loop forever.
+            if dest.id == p["source_id"] or source.id == p["dest_id"]:
+                return await message.reply(f"❌ That would chain into pipeline #{p['pid']} ({esc(p['name'])}). "
+                                           "A channel can't be both a source and a destination.")
+
+        answer = await _ask(bot, uid,
+            f"✅ Destination: <b>{esc(dest.title)}</b>\n\n<b>Step 3/3 – Name</b>\n"
+            "Send a short name for this pipeline, or /skip to use the source channel's name.")
+        name = source.title if not answer.text or answer.text.strip() == "/skip" else answer.text.strip()[:60]
+    except asyncio.TimeoutError:
+        return await message.reply("⌛ Timed out. Start again with /newpipe")
+    except _UserCancelled:
+        return await message.reply("Cancelled.")
+    except ValueError as e:
+        return await message.reply(f"❌ {e}\n\nStart again with /newpipe")
+    except UserNotParticipant:
+        return await message.reply(f"❌ {who.capitalize()} is not in that channel. Start again with /newpipe")
+
+    # Only posts after this moment are processed (use /backfill for older ones).
+    last_id = 0
+    if kind == "user":
+        async for m in client.get_chat_history(source.id, limit=1):
+            last_id = m.id
+    pipe = await qdb.create_pipeline(uid, name, kind, source, dest, last_id)
+    await auto_worker.reload_sources()
+    await message.reply(
+        "✅ <b>Pipeline created</b>\n\n" + _pipe_text(pipe) +
+        f"\n\nNew files posted in the source are now queued automatically.\n"
+        f"Older posts: /backfill {pipe['pid']} &lt;from_msg_id&gt; &lt;to_msg_id&gt;\n"
+        f"Change settings: /pipeset • Manage: /pipes",
+        reply_markup=_pipe_buttons(pipe))
+
+
+# ------------------------------------------------------------------ /pipes and its buttons
+
+@Client.on_message(ADMIN_ONLY & filters.command("pipes"))
+async def list_pipes(bot, message):
+    pipes = await qdb.list_pipelines(message.from_user.id)
+    if not pipes:
+        return await message.reply("You have no pipelines yet. Create one with /newpipe")
+    for p in pipes:
+        await message.reply(_pipe_text(p), reply_markup=_pipe_buttons(p))
+
+
+@Client.on_callback_query(filters.regex(r"^pp:(tog|up|ren|del|delok|nodel):(\d+)$"))
+async def pipe_buttons(bot, query):
+    if query.from_user.id not in ADMINS:
+        return await query.answer("Admins only.", show_alert=True)
+    action, pid = query.matches[0].group(1), int(query.matches[0].group(2))
+    p = await qdb.get_pipeline(pid)
+    if not p or p["owner_id"] != query.from_user.id:
+        return await query.answer("Pipeline not found.", show_alert=True)
+
+    if action == "tog":
+        await qdb.update_pipeline(pid, enabled=not p.get("enabled", True))
+    elif action == "up":
+        order = ["auto", "video", "document"]
+        await qdb.update_pipeline(pid, upload_as=order[(order.index(p.get("upload_as", "auto")) + 1) % 3])
+    elif action == "ren":
+        await qdb.update_pipeline(pid, rename_mode="keep" if p.get("rename_mode", "clean") == "clean" else "clean")
+    elif action == "del":
+        return await query.message.edit_reply_markup(InlineKeyboardMarkup([[
+            InlineKeyboardButton("✅ Yes, delete", callback_data=f"pp:delok:{pid}"),
+            InlineKeyboardButton("↩️ Keep it", callback_data=f"pp:nodel:{pid}"),
+        ]]))
+    elif action == "delok":
+        await qdb.delete_pipeline(pid)
+        await auto_worker.reload_sources()
+        return await query.message.edit_text(f"🗑 Pipeline #{pid} deleted. Its queued files were skipped.")
+
+    await auto_worker.reload_sources()
+    p = await qdb.get_pipeline(pid)
+    await query.message.edit_text(_pipe_text(p), reply_markup=_pipe_buttons(p))
+    await query.answer("Saved")
+
+
+# ------------------------------------------------------------------ /pipeset
+
+PIPESET_HELP = (
+    "<b>Usage:</b> <code>/pipeset &lt;pipe no&gt; &lt;setting&gt; &lt;value&gt;</code>\n\n"
+    "<code>template</code> – file name template. <code>{name}</code> = cleaned name, <code>{original}</code> = original name. "
+    "The extension is added automatically.\n  e.g. <code>/pipeset 1 template {name} - @MyChannel</code>\n"
+    "<code>metadata</code> – text written into the file's metadata. <code>off</code> = only wipe old metadata, "
+    "<code>default</code> = use your /metadata text\n"
+    "<code>caption</code> – caption template ({filename}, {filesize}, {duration}). <code>default</code> = use your /set_caption\n"
+    "<code>rename</code> – <code>clean</code> or <code>keep</code>\n"
+    "<code>upload</code> – <code>auto</code>, <code>video</code> or <code>document</code>\n"
+    "<code>name</code> – rename the pipeline itself"
+)
+
+
+@Client.on_message(ADMIN_ONLY & filters.command("pipeset"))
+async def pipe_set(bot, message):
+    parts = message.text.split(maxsplit=3)
+    if len(parts) < 4 or not parts[1].isdigit():
+        return await message.reply(PIPESET_HELP)
+    pid, key, value = int(parts[1]), parts[2].lower(), parts[3].strip()
+    p = await qdb.get_pipeline(pid)
+    if not p or p["owner_id"] != message.from_user.id:
+        return await message.reply("❌ Pipeline not found. See /pipes")
+
+    if key == "template":
+        value = "{name}" if value.lower() == "default" else value
+        if "{name}" not in value and "{original}" not in value:
+            return await message.reply("❌ The template must contain {name} or {original}.")
+        await qdb.update_pipeline(pid, rename_template=value)
+        extra = f"\n\n<b>Example:</b>\n<code>{esc(SAMPLE_NAME)}</code>\n→ <code>{esc(render_name(value, SAMPLE_NAME))}</code>"
+    elif key == "metadata":
+        await qdb.update_pipeline(pid, metadata_text=None if value.lower() == "default" else ("" if value.lower() == "off" else value))
+        extra = ""
+    elif key == "caption":
+        await qdb.update_pipeline(pid, caption_template=None if value.lower() == "default" else value[:1024])
+        extra = ""
+    elif key == "rename" and value.lower() in ("clean", "keep"):
+        await qdb.update_pipeline(pid, rename_mode=value.lower())
+        extra = ""
+    elif key == "upload" and value.lower() in ("auto", "video", "document"):
+        await qdb.update_pipeline(pid, upload_as=value.lower())
+        extra = ""
+    elif key == "name":
+        await qdb.update_pipeline(pid, name=value[:60])
+        extra = ""
+    else:
+        return await message.reply(PIPESET_HELP)
+    await auto_worker.reload_sources()
+    p = await qdb.get_pipeline(pid)
+    await message.reply("✅ Saved\n\n" + _pipe_text(p) + extra, reply_markup=_pipe_buttons(p))
+
+
+# ------------------------------------------------------------------ queue control
+
+@Client.on_message(ADMIN_ONLY & filters.command("queue"))
+async def queue_status(bot, message):
+    uid = message.from_user.id
+    c = await qdb.counts(uid)
+    paused = await qdb.is_paused()
+    lines = [
+        f"<b>📋 Queue</b> {'⏸ <b>PAUSED</b> (/resume)' if paused else '▶️ running'}\n",
+        f"Queued: <b>{c['queued']}</b> • Running: <b>{c['running']}</b> • Done: <b>{c['done']}</b>",
+        f"Failed: <b>{c['failed']}</b> • Skipped: {c['skipped']} • Duplicates: {c['duplicate']}",
+    ]
+    cur = auto_worker.current_job()
+    if cur:
+        fresh = await qdb.get_job(cur["jid"]) or cur
+        lines.append(f"\n<b>Now:</b> #{fresh['jid']} <code>{esc(fresh.get('file_name'))}</code> "
+                     f"({humanbytes(fresh.get('file_size'))})\n{fresh.get('stage') or ''} {fresh.get('progress') or 0}%")
+    nxt = await qdb.find_jobs("queued", 5, uid)
+    if nxt:
+        lines.append("\n<b>Next:</b>")
+        lines += [f"#{j['jid']} <code>{esc(j.get('file_name'))}</code> ({humanbytes(j.get('file_size'))})" for j in nxt]
+    failed = await qdb.find_jobs("failed", 5, uid, newest_first=True)
+    if failed:
+        lines.append("\n<b>Recently failed:</b>")
+        lines += [f"#{j['jid']} <code>{esc(j.get('file_name'))}</code>\n   ↳ {esc((j.get('error') or '')[:150])}" for j in failed]
+        lines.append("\n/retry &lt;no&gt; or /retry all • /clearfailed")
+    await message.reply("\n".join(lines))
+
+
+@Client.on_message(ADMIN_ONLY & filters.command("pause"))
+async def pause_queue(bot, message):
+    await qdb.set_paused(True)
+    note = " The current file will finish first." if auto_worker.current_job() else ""
+    await message.reply(f"⏸ Queue paused.{note} New posts are still queued. /resume to continue.")
+
+
+@Client.on_message(ADMIN_ONLY & filters.command("resume"))
+async def resume_queue(bot, message):
+    await qdb.set_paused(False)
+    auto_worker.wake()
+    await message.reply("▶️ Queue resumed.")
+
+
+@Client.on_message(ADMIN_ONLY & filters.command("skip"))
+async def skip_job(bot, message):
+    parts = message.command
+    cur = auto_worker.current_job()
+    if len(parts) == 1 or (cur and parts[1].isdigit() and int(parts[1]) == cur["jid"]):
+        if auto_worker.cancel_current():
+            return await message.reply("⏭ Skipping the current file…")
+        return await message.reply("Nothing is running right now. Use /skip &lt;job no&gt; for a queued file.")
+    if not parts[1].isdigit():
+        return await message.reply("Usage: /skip or /skip &lt;job no&gt;")
+    job = await qdb.get_job(parts[1])
+    if not job or job["owner_id"] != message.from_user.id or job["status"] != "queued":
+        return await message.reply("❌ No queued job with that number. See /queue")
+    await qdb.mark(job["_id"], "skipped", "skipped by /skip")
+    await message.reply(f"⏭ Job #{job['jid']} skipped.")
+
+
+@Client.on_message(ADMIN_ONLY & filters.command("retry"))
+async def retry_jobs(bot, message):
+    parts = message.command
+    if len(parts) < 2 or not (parts[1] == "all" or parts[1].isdigit()):
+        return await message.reply("Usage: /retry &lt;job no&gt; or /retry all")
+    n = await qdb.retry_failed(None if parts[1] == "all" else parts[1], owner_id=message.from_user.id)
+    auto_worker.wake()
+    await message.reply(f"🔁 {n} job(s) queued again." if n else "No failed job found.")
+
+
+@Client.on_message(ADMIN_ONLY & filters.command("clearfailed"))
+async def clear_failed(bot, message):
+    n = await qdb.clear_failed(message.from_user.id)
+    await message.reply(f"🧹 {n} failed job(s) cleared.")
+
+
+@Client.on_message(ADMIN_ONLY & filters.command("backfill"))
+async def backfill_cmd(bot, message):
+    parts = message.command
+    if len(parts) != 4 or not all(x.isdigit() for x in parts[1:]):
+        return await message.reply(
+            "Usage: <code>/backfill &lt;pipe no&gt; &lt;from_msg_id&gt; &lt;to_msg_id&gt;</code>\n"
+            "Message ids are the last number in a post link, e.g. t.me/channel/<b>1234</b>")
+    pid, a, b = map(int, parts[1:])
+    p = await qdb.get_pipeline(pid)
+    if not p or p["owner_id"] != message.from_user.id:
+        return await message.reply("❌ Pipeline not found. See /pipes")
+    status = await message.reply("⏳ Reading the source channel…")
+    try:
+        n = await auto_worker.backfill(p, min(a, b), max(a, b))
+    except auto_worker.PermanentError as e:
+        return await status.edit(f"❌ {e}")
+    await status.edit(f"✅ Queued {n} file(s) from posts {min(a, b)}–{max(a, b)}. See /queue")

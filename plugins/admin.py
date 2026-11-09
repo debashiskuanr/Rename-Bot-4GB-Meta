@@ -100,7 +100,7 @@ async def resetpower(bot, message):
     
 
 # PREMIUM POWER MODE
-@Client.on_callback_query(filters.regex('vip1'))
+@Client.on_callback_query(filters.regex('^vip1$'))
 async def vip1(bot,update):
     await update.answer("Piracy is Crime...", show_alert=False)
     print("📌 Update at vip1",update)
@@ -117,7 +117,7 @@ async def vip1(bot,update):
 
 
 
-@Client.on_callback_query(filters.regex('vip2'))
+@Client.on_callback_query(filters.regex('^vip2$'))
 async def vip2(bot,update):
     await update.answer("Piracy is Crime...", show_alert=False)
     id = update.message.reply_to_message.text.split("/addpremium")
@@ -131,7 +131,7 @@ async def vip2(bot,update):
 
 
 
-@Client.on_callback_query(filters.regex('vip3'))
+@Client.on_callback_query(filters.regex('^vip3$'))
 async def vip3(bot,update):
     await update.answer("Piracy is Crime...", show_alert=False)
     id = update.message.reply_to_message.text.split("/addpremium")
@@ -148,7 +148,7 @@ async def vip3(bot,update):
 
 
 # CEASE POWER MODE 
-@Client.on_callback_query(filters.regex('cp1'))
+@Client.on_callback_query(filters.regex('^cp1$'))
 async def cp1(bot,update):
     await update.answer("Piracy is Crime...", show_alert=False)
     id = update.message.reply_to_message.text.split("/ceasepower")
@@ -162,7 +162,7 @@ async def cp1(bot,update):
 
 
 
-@Client.on_callback_query(filters.regex('cp2'))
+@Client.on_callback_query(filters.regex('^cp2$'))
 async def cp2(bot,update):
     await update.answer("Piracy is Crime...", show_alert=False)
     id = update.message.reply_to_message.text.split("/ceasepower")
@@ -178,7 +178,7 @@ async def cp2(bot,update):
 
 
 # RESET POWER MODE
-@Client.on_callback_query(filters.regex('dft'))
+@Client.on_callback_query(filters.regex('^dft$'))
 async def dft(bot,update):
     await update.answer("Piracy is Crime...", show_alert=False)
     id = update.message.reply_to_message.text.split("/resetpower")

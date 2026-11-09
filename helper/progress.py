@@ -6,10 +6,18 @@ from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 
 
+_last_edit = {}  # (chat_id, message_id) -> time of the last progress edit
+PROGRESS_EDIT_INTERVAL = 6
+
+
 async def progress_for_pyrogram(current, total, ud_type, message, start):
     now = time.time()
-    diff = now - start
-    if round(diff % 5.0) == 0 or current == total:
+    diff = max(now - start, 0.001)
+    key = (message.chat.id, message.id)
+    if now - _last_edit.get(key, 0) >= PROGRESS_EDIT_INTERVAL or current == total:
+        _last_edit[key] = now
+        if current == total:
+            _last_edit.pop(key, None)
         percentage = current * 100 / total
         speed = current / diff
         elapsed_time = round(diff) * 1000

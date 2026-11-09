@@ -39,22 +39,18 @@ Do not install `pyrogram`, `pyrofork` or `pyromod` next to it: they all provide 
 
 ### 📶 DEPLOYEMENT
 ### 🚀 Deploy to Google Colab
-Click a button to deploy the branch you want:
 
 <p>
   <a href="https://colab.research.google.com/github/debashiskuanr/Rename-Bot-4GB-Meta/blob/main/Deploy_to_Colab_Rename_Bot.ipynb">
-    <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Deploy main"/>
+    <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Open in Colab"/>
   </a>
 </p>
 
-### 🚀 Deploy to Google Colab
-Click a button to deploy the branch you want:
+1. Click the badge. In Colab open **🔑 Secrets** (left bar) and add `API_ID`, `API_HASH`, `BOT_TOKEN`, `ADMIN`, `LOG_CHANNEL`, `DATABASE_URL` (plus `STRING_SESSION` for 4GB files). Turn on **Notebook access** for each. You only do this once.
+2. **Runtime → Run all.** The notebook pulls the latest `main`, installs ffmpeg and the requirements, loads your secrets and starts the bot.
+3. Before closing: send `/pause` to the bot, wait for the current file, then **Runtime → Interrupt**. Next time just **Run all** again: the queue is in MongoDB, unfinished files are retried and posts made while you were offline are picked up.
 
-<p>
-  <a href="https://colab.research.google.com/github/debashiskuanr/Rename-Bot-4GB-Meta/blob/v1.2-dev/Deploy_to_Colab_Rename_Bot.ipynb">
-    <img src="https://colab.research.google.com/assets/colab-badge.svg" alt="Deploy v1.2-dev"/>
-  </a>
-</p>
+Colab ends sessions after ~12 hours (sooner when idle), so keep the tab open and interact with it now and then. It's for your own daily runs, not 24/7 hosting.
 
 <b><details><summary>Tap On Me For Deply To Heroku</summary>
 

@@ -8,7 +8,7 @@ from config import *
 
 
 
-@Client.on_callback_query(filters.regex('about'))
+@Client.on_callback_query(filters.regex('^about$'))
 async def about(bot,update):
     await update.answer("Piracy is Crime...", show_alert=False)
     text = script.ABOUT_TXT.format(bot.me.mention)
@@ -38,7 +38,7 @@ async def admincm(bot,message):
 
 
 
-@Client.on_callback_query(filters.regex('help'))
+@Client.on_callback_query(filters.regex('^help$'))
 async def help(bot,update):
     await update.answer("Piracy is Crime...", show_alert=False)
     text = script.HELP_TXT.format(update.from_user.mention)
@@ -52,7 +52,7 @@ async def help(bot,update):
 
 
 
-@Client.on_callback_query(filters.regex('thumbnail'))
+@Client.on_callback_query(filters.regex('^thumbnail$'))
 async def thumbnail(bot,update):
     await update.answer("Piracy is Crime...", show_alert=False)
     text = script.THUMBNAIL_TXT
@@ -61,7 +61,7 @@ async def thumbnail(bot,update):
 		  ])
     await update.message.edit(text = text,reply_markup = keybord)
 
-@Client.on_callback_query(filters.regex('caption'))
+@Client.on_callback_query(filters.regex('^caption$'))
 async def caption(bot,update):
     await update.answer("Piracy is Crime...", show_alert=False)
     text = script.CAPTION_TXT
@@ -70,7 +70,7 @@ async def caption(bot,update):
 		  ])
     await update.message.edit(text = text,reply_markup = keybord)
 
-@Client.on_callback_query(filters.regex('donate'))
+@Client.on_callback_query(filters.regex('^donate$'))
 async def donate(bot,update):
     await update.answer("Piracy is Crime...", show_alert=False)
     text = script.DONATE_TXT
@@ -80,7 +80,7 @@ async def donate(bot,update):
     await update.message.edit(text = text,reply_markup = keybord)
 
 
-@Client.on_callback_query(filters.regex('home'))
+@Client.on_callback_query(filters.regex('^home$'))
 async def home_callback_handler(bot, query):
     await update.answer("Piracy is Crime...", show_alert=False)
     text = f"""Hello {query.from_user.mention} \n\n➻ This Is An Advanced And Yet Powerful Rename Bot.\n\n➻ Using This Bot You Can Rename And Change Thumbnail Of Your Files.\n\n➻ You Can Also Convert Video To File Aɴᴅ File To Video.\n\n➻ This Bot Also Supports Custom Thumbnail And Custom Caption.\n\n<b>Bot Is Made By @Filmyswap123 </b>"""

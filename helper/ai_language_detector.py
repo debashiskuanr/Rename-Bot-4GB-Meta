@@ -1,6 +1,5 @@
 # helper/ai_language_detector.py
 
-from faster_whisper import WhisperModel
 import asyncio
 import os
 import logging
@@ -81,38 +80,50 @@ def get_optimal_hardware_config():
 
     return config
 
-# --- INITIALIZE SMART CONFIGURATION ---
-hw_config = get_optimal_hardware_config()
-print(f"\n{hw_config['env_name']}")
-print(f"⚡ Loading Faster-Whisper [{hw_config['model_size']}] on [{hw_config['device'].upper()}] (Threads: {hw_config['threads']}, Compute: {hw_config['compute_type']})...\n")
+# --- LAZY MODEL LOADING ---
+# The model needs ~0.5-1GB of RAM and takes a while to load, so it is only loaded the first
+# time language detection is actually used, not when the bot starts.
+_model = None
+_model_failed = False
 
-try:
-    model = WhisperModel(
-        hw_config["model_size"], 
-        device=hw_config["device"], 
-        compute_type=hw_config["compute_type"], 
-        cpu_threads=hw_config["threads"]
-    )
-    print("✅ Faster-Whisper model loaded successfully!")
-    
-except ValueError as e:
-    # Graceful Fallback if GPU is detected but drivers are missing/corrupted
-    if "cuda" in str(e).lower() or "gpu" in str(e).lower():
-        print("⚠️ GPU drivers missing or failed! Falling back to safe CPU mode...")
-        model = WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=2)
-        print("✅ Faster-Whisper model loaded successfully on CPU!")
-    else:
+
+def get_model():
+    global _model, _model_failed
+    if _model is not None or _model_failed:
+        return _model
+    from faster_whisper import WhisperModel
+    hw_config = get_optimal_hardware_config()
+    print(f"\n{hw_config['env_name']}")
+    print(f"⚡ Loading Faster-Whisper [{hw_config['model_size']}] on [{hw_config['device'].upper()}] (Threads: {hw_config['threads']}, Compute: {hw_config['compute_type']})...\n")
+    try:
+        _model = WhisperModel(
+            hw_config["model_size"],
+            device=hw_config["device"],
+            compute_type=hw_config["compute_type"],
+            cpu_threads=hw_config["threads"]
+        )
+        print("✅ Faster-Whisper model loaded successfully!")
+    except ValueError as e:
+        # Graceful Fallback if GPU is detected but drivers are missing/corrupted
+        if "cuda" in str(e).lower() or "gpu" in str(e).lower():
+            print("⚠️ GPU drivers missing or failed! Falling back to safe CPU mode...")
+            _model = WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=2)
+            print("✅ Faster-Whisper model loaded successfully on CPU!")
+        else:
+            print(f"❌ Failed to load model: {e}")
+            _model_failed = True
+    except Exception as e:
         print(f"❌ Failed to load model: {e}")
-        model = None
-except Exception as e:
-    print(f"❌ Failed to load model: {e}")
-    model = None
+        _model_failed = True
+    return _model
 
 
 async def ai_detect_audio_language(audio_path: str) -> str:
     """
     Detects the spoken language of an audio file using Faster-Whisper.
     """
+    loop = asyncio.get_running_loop()
+    model = await loop.run_in_executor(None, get_model)  # load off the event loop
     if not model:
         print("⚠️ Model not initialized. Skipping detection.")
         return None

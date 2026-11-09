@@ -30,7 +30,7 @@ ADMIN = ADMINS[0] if ADMINS else 0
 STRING_SESSION = os.environ.get("STRING_SESSION", "")
 
 # Heroku Dynamic Port
-PORT = _int_env("PORT", 24047)
+PORT = _int_env("PORT")
 
 # Log & Force Channel Config
 # FORCE_SUBS is optional: a channel username (without @) or a numeric channel ID.
@@ -40,10 +40,10 @@ LOG_CHANNEL = _int_env("LOG_CHANNEL")
 
 # Mongo DB Database Config
 DATABASE_URL = os.environ.get("DATABASE_URL", "")
-DATABASE_NAME = os.environ.get("DATABASE_NAME", "") or "renameBot"
+DATABASE_NAME = os.environ.get("DATABASE_NAME", "")
 
 # Other Variables Config
-START_PIC = os.environ.get("START_PIC", "https://ibb.co/qFy8Jzyk")
+START_PIC = os.environ.get("START_PIC", "")
 
 # SHORTNER_URL = os.environ.get("SHORTNER_URL", "")
 # SHORTNER_API = os.environ.get("SHORTNER_API", "")

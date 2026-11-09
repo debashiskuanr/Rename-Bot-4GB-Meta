@@ -2,10 +2,12 @@
 import asyncio
 import logging
 import traceback
-from pyrogram import Client, idle
+from pyrogram import Client, filters, idle
+from pyrogram.handlers import MessageHandler
 from plugins.cb_data import app as Client2
 from config import *
 from server import start_web_server
+from helper import auto_worker
 
 # Set up logging
 logging.basicConfig(
@@ -30,8 +32,14 @@ async def notify_admins():
     except Exception as e:
         logging.error(f"Failed to send startup message to admin {ADMIN}: {e}")
 
+async def _premium_channel_post(client, message):
+    """New posts in channels the premium account can see -> auto pipeline queue."""
+    await auto_worker.handle_post(message, "user")
+
+
 async def main():
     started = []
+    premium = None
     try:
         # 1. Start the main bot client
         await bot.start()
@@ -43,6 +51,10 @@ async def main():
             try:
                 await Client2.start()
                 started.append(Client2)
+                premium = Client2
+                Client2.add_handler(MessageHandler(
+                    _premium_channel_post,
+                    filters.channel & (filters.video | filters.document | filters.audio)), group=-2)
                 logging.info("✅ Premium Client started successfully")
             except Exception as e:
                 logging.error(f"Failed to start Premium Client: {e}")
@@ -50,13 +62,24 @@ async def main():
         # 3. Start the internal web server for FFmpeg streaming
         await start_web_server(bot)
 
-        # 4. Notify Admins
+        # 4. Auto pipeline worker (MongoDB queue, one file at a time)
+        auto_worker.start(bot, premium)
+
+        # Command menus: users see user commands, admins see admin ones too
+        try:
+            from plugins.commands_menu import update_menus
+            await update_menus(bot)
+        except Exception as e:
+            logging.error(f"Failed to update command menus: {e}")
+
+        # 5. Notify Admins
         await notify_admins()
 
-        # 5. Keep the bot alive and listening for messages
+        # 6. Keep the bot alive and listening for messages
         await idle()
     finally:
-        # 6. Stop everything gracefully when shutting down
+        # 7. Stop everything gracefully when shutting down
+        await auto_worker.stop()
         for app in reversed(started):
             await app.stop()
         if started:

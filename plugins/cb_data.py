@@ -6,6 +6,7 @@ from pyrogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, ForceRep
 from hachoir.metadata import extractMetadata
 from hachoir.parser import createParser
 from helper.database import *
+from helper.media_tools import fit_thumbnail
 import os, random, time, asyncio, humanize
 from PIL import Image
 from datetime import timedelta
@@ -41,7 +42,7 @@ def _cleanup(*paths):
             print("Cleanup failed for", p, e)
 
 
-@Client.on_callback_query(filters.regex('cancel'))
+@Client.on_callback_query(filters.regex('^cancel$'))
 async def cancel(bot, update):
     await update.answer("Piracy is Crime...", show_alert=False)
     try:
@@ -73,7 +74,7 @@ async def rename(bot, update):
 
 
 
-@Client.on_callback_query(filters.regex("vid"))
+@Client.on_callback_query(filters.regex("^upload_video$"))
 async def vid(bot, update):
     await update.answer("Piracy is Crime...", show_alert=False)
     print("📌 This is in Video call back data :: ")
@@ -187,16 +188,13 @@ async def vid(bot, update):
 
     if thumb:
         ph_path = await bot.download_media(thumb)
-        Image.open(ph_path).convert("RGB").save(ph_path)
-        img = Image.open(ph_path)
-        img = img.resize((320, 180))  # ✅ fixed size
-        img.save(ph_path, "JPEG")
+        fit_thumbnail(ph_path)
         c_time = time.time()
     elif (update.message.reply_to_message.video):
         media = update.message.reply_to_message.video
-        if (media.cover):
+        if (media.video_cover):
             print("Cover Detected, adding cover Image to the Video.")
-            ph_path = await bot.download_media(media.cover.file_id)
+            ph_path = await bot.download_media(media.video_cover.file_id)
         elif media.thumbs:
             print("✅ Adding Thumb Image to the Video.")
             first_thumb = media.thumbs[0]  # pick the first thumbnail
@@ -209,13 +207,11 @@ async def vid(bot, update):
             ph_path_ = await take_screen_shot(
                 final_path,
                 os.path.dirname(os.path.abspath(final_path)),
-                random.randint(0, max(1, duration - 1))
+                max(1, int(duration * 0.15))
             )
             width, height, ph_path = await fix_thumb(ph_path_)
-            # force resize screenshot too
-            img = Image.open(ph_path)
-            img = img.resize((320, 180))
-            img.save(ph_path, "JPEG")
+            if ph_path:
+                fit_thumbnail(ph_path)
         except Exception as e:
             ph_path = None
             print("Error at screenshot for thumb :: ",e)
@@ -293,7 +289,7 @@ async def vid(bot, update):
 
 
 
-@Client.on_callback_query(filters.regex("doc"))
+@Client.on_callback_query(filters.regex("^upload_document$"))
 async def doc(bot, update):
     await update.answer("Piracy is Crime...", show_alert=False)
 
@@ -363,10 +359,7 @@ async def doc(bot, update):
         caption = f"**{new_filename}**"
     if thumb:
         ph_path = await bot.download_media(thumb)
-        Image.open(ph_path).convert("RGB").save(ph_path)
-        img = Image.open(ph_path)
-        img = img.resize((320, 320))
-        img.save(ph_path, "JPEG")
+        fit_thumbnail(ph_path)
         c_time = time.time()
 
     else:
@@ -435,7 +428,7 @@ async def doc(bot, update):
 
 
 
-@Client.on_callback_query(filters.regex("aud"))
+@Client.on_callback_query(filters.regex("^upload_audio$"))
 async def aud(bot, update):
     await update.answer("Piracy is Crime...", show_alert=False)
 
@@ -505,10 +498,7 @@ async def aud(bot, update):
 
     if thumb:
         ph_path = await bot.download_media(thumb)
-        Image.open(ph_path).convert("RGB").save(ph_path)
-        img = Image.open(ph_path)
-        img = img.resize((320, 320))
-        img.save(ph_path, "JPEG")
+        fit_thumbnail(ph_path)
         await ms.edit("🚀 Try To Upload...  ⚡")
         c_time = time.time()
         try:
@@ -563,7 +553,7 @@ async def aud(bot, update):
 
 
 
-@Client.on_callback_query(filters.regex("ai_detect_language"))
+@Client.on_callback_query(filters.regex("^ai_detect_language$"))
 async def ai_detect_language_handler(bot, update):
     await update.answer("Detecting language, please wait...", show_alert=False)
     message = update.message.reply_to_message
