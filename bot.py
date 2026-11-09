@@ -1,10 +1,10 @@
 # Rename-Bot-4GB-Meta\bot.py
+import asyncio
 import logging
 import traceback
 from pyrogram import Client, idle
 from plugins.cb_data import app as Client2
 from config import *
-import pyrogram.utils
 from server import start_web_server
 
 # Set up logging
@@ -14,8 +14,8 @@ logging.basicConfig(
 )
 logging.getLogger("pyrogram").setLevel(logging.ERROR)
 
-pyrogram.utils.MIN_CHAT_ID = -999999999999
-pyrogram.utils.MIN_CHANNEL_ID = -100999999999999
+# Kurigram already handles the newer (-100 + 13 digit) channel IDs, so the old
+# pyrogram.utils.MIN_CHAT_ID / MIN_CHANNEL_ID override is no longer needed.
 
 bot = Client("ZRenamer", bot_token=BOT_TOKEN, api_id=API_ID, api_hash=API_HASH, plugins=dict(root='plugins'))
 
@@ -30,38 +30,40 @@ async def notify_admins():
     except Exception as e:
         logging.error(f"Failed to send startup message to admin {ADMIN}: {e}")
 
-def main():
-    # 1. Start the main bot client
-    bot.start()
-    logging.info("✅ Main Bot started successfully")
+async def main():
+    started = []
+    try:
+        # 1. Start the main bot client
+        await bot.start()
+        started.append(bot)
+        logging.info("✅ Main Bot started successfully")
 
-    # 2. Start the premium string session client (if it exists)
-    if STRING_SESSION:
-        try:
-            Client2.start()
-            logging.info("✅ Premium Client started successfully")
-        except Exception as e:
-            logging.error(f"Failed to start Premium Client: {e}")
+        # 2. Start the premium string session client (if it exists)
+        if STRING_SESSION:
+            try:
+                await Client2.start()
+                started.append(Client2)
+                logging.info("✅ Premium Client started successfully")
+            except Exception as e:
+                logging.error(f"Failed to start Premium Client: {e}")
 
-    # 3. Start the internal web server for FFmpeg streaming
-    bot.loop.run_until_complete(start_web_server(bot))
-    
-    # 4. Notify Admins
-    bot.loop.run_until_complete(notify_admins())
-    
-    # 5. Keep the bot alive and listening for messages
-    idle()
-    
-    # 6. Stop everything gracefully when shutting down
-    bot.stop()
-    if STRING_SESSION:
-        Client2.stop()
-    logging.info("🛑 All clients stopped gracefully")
+        # 3. Start the internal web server for FFmpeg streaming
+        await start_web_server(bot)
+
+        # 4. Notify Admins
+        await notify_admins()
+
+        # 5. Keep the bot alive and listening for messages
+        await idle()
+    finally:
+        # 6. Stop everything gracefully when shutting down
+        for app in reversed(started):
+            await app.stop()
+        if started:
+            logging.info("🛑 All clients stopped gracefully")
 
 if __name__ == "__main__":
     try:
-        main()
+        asyncio.run(main())
     except Exception as e:
         logging.error(f"Bot crashed: {e}\n{traceback.format_exc()}")
-
-    

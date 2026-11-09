@@ -12,7 +12,7 @@ from config import *
 @Client.on_message(filters.private & filters.user(ADMIN) & filters.command(["broadcast"]))
 async def broadcast(bot, message):
     if (message.reply_to_message):
-        ms = await message.reply_text("Getting All IDs From Database. Please Wait...")
+        ms = await message.answer("Getting All IDs From Database. Please Wait...")
         ids = getid()
         tot = len(ids)
         success = 0
@@ -30,6 +30,6 @@ async def broadcast(bot, message):
             try:
                 await ms.edit(f"Message Sent To {success} Chats. \n\n{failed} Chats Failed On Receiving Message. \n\nTotal - {tot}")
             except FloodWait as e:
-                await asyncio.sleep(t.x)
+                await asyncio.sleep(e.value)
 
 

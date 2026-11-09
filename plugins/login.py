@@ -2,6 +2,7 @@
 from pyrogram import Client, filters
 from pyrogram.errors import SessionPasswordNeeded, PhoneCodeInvalid, PasswordHashInvalid, PhoneNumberInvalid, ApiIdInvalid, ApiIdPublishedFlood
 import asyncio
+from helper.ask import ask as ask_user
 import os
 
 @Client.on_message(filters.command("generate_session") & filters.private)
@@ -9,7 +10,7 @@ async def generate_session(bot, message):
     user_id = message.from_user.id
     
     # 1. API ID
-    ask = await bot.ask(user_id, "<b>Send your API ID:</b>\n\n/cancel to stop.", timeout=300)
+    ask = await ask_user(bot, chat_id=user_id, text="<b>Send your API ID:</b>\n\n/cancel to stop.", filters=filters.text, timeout=300)
     if ask.text == "/cancel": return await ask.reply("Cancelled.")
     try:
         api_id = int(ask.text)
@@ -17,12 +18,12 @@ async def generate_session(bot, message):
         return await ask.reply("Invalid API ID. Cancelled.")
         
     # 2. API HASH
-    ask = await bot.ask(user_id, "<b>Send your API HASH:</b>", timeout=300)
+    ask = await ask_user(bot, chat_id=user_id, text="<b>Send your API HASH:</b>", filters=filters.text, timeout=300)
     if ask.text == "/cancel": return await ask.reply("Cancelled.")
     api_hash = ask.text
     
     # 3. Phone Number
-    ask = await bot.ask(user_id, "<b>Send your Phone Number</b> (with country code, e.g., +91...):", timeout=300)
+    ask = await ask_user(bot, chat_id=user_id, text="<b>Send your Phone Number</b> (with country code, e.g., +91...):", filters=filters.text, timeout=300)
     if ask.text == "/cancel": return await ask.reply("Cancelled.")
     phone_number = ask.text
     
@@ -49,7 +50,7 @@ async def generate_session(bot, message):
         
     # 5. Ask for OTP
     try:
-        ask = await bot.ask(user_id, "<b>Send the OTP code</b> you received on Telegram.\n\nformat: `1 2 3 4 5` (space between numbers) or just `12345`.", timeout=300)
+        ask = await ask_user(bot, chat_id=user_id, text="<b>Send the OTP code</b> you received on Telegram.\n\nformat: `1 2 3 4 5` (space between numbers) or just `12345`.", filters=filters.text, timeout=300)
         if ask.text == "/cancel": return await ask.reply("Cancelled.")
         phone_code = ask.text.replace(" ", "")
         
@@ -60,7 +61,7 @@ async def generate_session(bot, message):
             return
         except SessionPasswordNeeded:
             # 6. 2FA Password
-            ask = await bot.ask(user_id, "<b>Two-Step Verification detected.</b>\nSend your Password:", timeout=300)
+            ask = await ask_user(bot, chat_id=user_id, text="<b>Two-Step Verification detected.</b>\nSend your Password:", filters=filters.text, timeout=300)
             if ask.text == "/cancel": return await ask.reply("Cancelled.")
             password = ask.text
             try:

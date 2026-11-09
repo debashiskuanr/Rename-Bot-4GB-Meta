@@ -1,4 +1,3 @@
-version: "3.9"
 services:
   workerdisk:
     build: .
@@ -6,8 +5,10 @@ services:
       - API_ID=${API_ID}
       - API_HASH=${API_HASH}
       - BOT_TOKEN=${BOT_TOKEN}
-      - DB_NAME=${DB_NAME}
-      - DB_URL=${DB_URL}
-      - CHANNEL=${CHANNEL}
       - ADMIN=${ADMIN}
-      - BOT_PIC=${BOT_PIC}
+      - LOG_CHANNEL=${LOG_CHANNEL}
+      - DATABASE_URL=${DATABASE_URL}
+      - DATABASE_NAME=${DATABASE_NAME}
+      - FORCE_SUBS=${FORCE_SUBS}
+      - STRING_SESSION=${STRING_SESSION}
+      - START_PIC=${START_PIC}

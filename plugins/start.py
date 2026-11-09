@@ -44,8 +44,7 @@ async def start(client, message):
     await message.reply_photo(
         photo=START_PIC,
         caption=text,
-        reply_markup=button,
-        quote=True
+        reply_markup=button
         )
     return    
 
@@ -74,7 +73,6 @@ async def process_user_upload(client, message):
 
             await message.reply_text(
                 "<b>Hello Dear \n\nYou Need To Join In My Channel To Use Me\n\nKindly Please Join Channel</b>",
-                reply_to_message_id=message.id,
                 reply_markup=InlineKeyboardMarkup(
                     [
                         [
@@ -141,8 +139,7 @@ async def process_user_upload(client, message):
 <b>Sorry Dude I Am Not Only For You 
 
 Flood Control Is Active So Please Wait For {ltime}</b>
-            """,
-            reply_to_message_id=message.id
+            """
         )
 
     else:
@@ -221,7 +218,6 @@ __What Do You Want Me To Do With This File ?__
 **File Size :** {humanize.naturalsize(file.file_size)}
 **DC ID :** {dcid}
                         """,
-                        reply_to_message_id=message.id,
                         reply_markup=InlineKeyboardMarkup(
                             [
                                 [
@@ -257,8 +253,7 @@ __What Do You Want Me To Do With This File ?__
                     usertype(message.from_user.id, "Free")
 
                     await message.reply_text(
-                        f"Your Plan Expired On {buy_date}",
-                        quote=True
+                        f"Your Plan Expired On {buy_date}"
                     )
                     return
 
@@ -300,7 +295,6 @@ __What Do You Want Me To Do With This File ?__
 **File Size :** {filesize}
 **DC ID :** {dcid}
                 """,
-                reply_to_message_id=message.id,
                 reply_markup=InlineKeyboardMarkup(
                     [
                         [

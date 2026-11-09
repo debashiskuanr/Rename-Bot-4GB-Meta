@@ -31,13 +31,13 @@
         },
         
         "STRING_SESSION": {
-            "description": "Premium 4GB Client Pyrogram v2 String Session, You Can Get It From @StringGenXRobot",
+            "description": "Premium 4GB Client Pyrogram v2 / Kurigram String Session, You Can Get It From @StringGenXRobot Or By Running string_generator.py",
             "value": "",
             "required": false
         },
         
-        "FORCE_SUB": {
-            "description": "Your Force Subscribe Channel Username Without @",
+        "FORCE_SUBS": {
+            "description": "Your Force Subscribe Channel Username Without @ (Or Its Numeric ID)",
             "value": "",
             "required": false 
         },

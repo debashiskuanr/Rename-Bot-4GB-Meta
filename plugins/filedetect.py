@@ -1,7 +1,7 @@
 # plugins\filedetect.py
 from pyrogram import Client, filters
 from pyrogram.enums import MessageMediaType
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ForceReply
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ForceReply, ReplyParameters
 
 
 
@@ -50,9 +50,9 @@ async def refunc(client, message):
         ])
 
 
-        await message.reply(
+        await message.answer(
             text=f"**Select The Output File Type**\n\n**File Name :-** `{new_name}`",
-            reply_to_message_id=file.id,
+            reply_parameters=ReplyParameters(message_id=file.id),
             reply_markup=InlineKeyboardMarkup(button)
         )
 
@@ -96,9 +96,9 @@ async def ai_rename(bot, update):
 
     try:
         await message.delete()
-        await message.reply(
+        await message.answer(
             text=f"**Select The Output File Type**\n\n**{ai_tag}**",
-            reply_to_message_id=file.id,
+            reply_parameters=ReplyParameters(message_id=file.id),
             reply_markup=InlineKeyboardMarkup(button)
         )
     except Exception as e:

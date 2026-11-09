@@ -1,5 +1,5 @@
 # plugins\upgrade.py
-from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ForceReply
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ForceReply, LinkPreviewOptions
 from pyrogram import Client , filters
 
 
@@ -36,7 +36,7 @@ After Payment Send Screenshots Of Payment To Admin @FilmyswapAdmin"""
         InlineKeyboardButton("✖️ Cancel", callback_data="cancel")]
         ])
     
-    await update.message.edit(text = text,reply_markup = keybord, disable_web_page_preview=True)
+    await update.message.edit(text = text,reply_markup = keybord, link_preview_options=LinkPreviewOptions(is_disabled=True))
     
     
 
@@ -70,4 +70,4 @@ After Payment Send Screenshots Of Payment To Admin @FilmyswapAdmin"""
         InlineKeyboardButton("✖️ Cancel", callback_data="cancel")]
         ])
     
-    await message.reply_text(text=text, reply_markup=keybord, quote=True, disable_web_page_preview=True)
+    await message.reply(text=text, reply_markup=keybord, link_preview_options=LinkPreviewOptions(is_disabled=True))

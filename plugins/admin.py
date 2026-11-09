@@ -72,7 +72,7 @@ async def buypremium(bot, message):
         [InlineKeyboardButton("✖️ Cancel ✖️",callback_data = "cancel")]
         ])
         
-    await message.reply_text(f"🦋 Select Plan To Upgrade...\n For user : [{user.first_name}](tg://user?id={user.id}) ", quote=True, reply_markup=button)
+    await message.reply_text(f"🦋 Select Plan To Upgrade...\n For user : [{user.first_name}](tg://user?id={user.id}) ", reply_markup=button)
     
     
 
@@ -84,7 +84,7 @@ async def ceasepremium(bot, message):
         [InlineKeyboardButton("✖️ Cancel ✖️",callback_data = "cancel")]
         ])
 	
-    await message.reply_text("😁 Power Cease Mode...", quote=True, reply_markup=button)
+    await message.reply_text("😁 Power Cease Mode...", reply_markup=button)
 
 
 
@@ -95,7 +95,7 @@ async def resetpower(bot, message):
         InlineKeyboardButton("❌ No",callback_data = "cancel")]
         ])
         
-    await message.reply_text(text=f"Do You Really Want To Reset Daily Limit To Default Data Limit 2GB ?", quote=True, reply_markup=button)
+    await message.reply_text(text=f"Do You Really Want To Reset Daily Limit To Default Data Limit 2GB ?", reply_markup=button)
     
     
 
