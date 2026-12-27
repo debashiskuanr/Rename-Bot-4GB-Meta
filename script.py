@@ -4,7 +4,7 @@ class script(object):
 
 <b>⦿ Send me a file to rename it</b>
 <b>⦿ Send me a photo to set your thumbnail</b>
-<b>⦿ Use ⚙️ Settings for the thumbnail, video cover, caption and metadata</b>
+<b>⦿ Use ⚙️ Settings for the thumbnail, cover, watermark, caption and metadata</b>
 
 /help shows all commands."""
 

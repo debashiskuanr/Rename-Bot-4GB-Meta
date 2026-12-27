@@ -52,7 +52,7 @@ def insert(chat_id):
 
 # Add Thumbnail Data
 def addthumb(chat_id, file_id):
-    dbcol.update_one({"_id": chat_id}, {"$set": {"file_id": file_id}})
+    dbcol.update_one({"_id": chat_id}, {"$set": {"file_id": file_id, "picture": "mine"}})
 
 def delthumb(chat_id):
     dbcol.update_one({"_id": chat_id}, {"$set": {"file_id": None}})
@@ -60,13 +60,9 @@ def delthumb(chat_id):
 
 
 
-def setcover(chat_id, on):
-    dbcol.update_one({"_id": chat_id}, {"$set": {"use_cover": on}})
-
-def use_cover(chat_id):
-    """Use a video's own cover as its thumbnail? Yes, unless the user turned it off."""
-    user = find_one(chat_id)
-    return not user or user.get("use_cover", True)
+def setpicture(chat_id, **settings):
+    """Change thumbnail, cover and watermark settings. Their names and defaults: helper/pictures.py, picture_settings()"""
+    dbcol.update_one({"_id": chat_id}, {"$set": settings})
 
 
 # ============= Metadata Function Code =============== #

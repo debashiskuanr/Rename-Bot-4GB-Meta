@@ -9,7 +9,8 @@ from pyrogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, ForceRep
 from hachoir.metadata import extractMetadata
 from hachoir.parser import createParser
 from helper.database import *
-from helper.media_tools import get_thumbnail, make_thumbnail, probe
+from helper.media_tools import probe
+from helper.pictures import picture_settings, prepare_pictures
 import os, random, time, asyncio, humanize
 from PIL import Image
 from datetime import timedelta
@@ -89,6 +90,11 @@ async def _fetch(bot, ms, file, new_filename, workdir):
     return final_path, new_filename
 
 
+async def _pictures(bot, file, final_path, user_id, workdir):
+    """The (thumbnail, cover) for an upload, made with the user's settings."""
+    return await prepare_pictures(bot, file, final_path, picture_settings(find_one(user_id)), f"{workdir}/source")
+
+
 @Client.on_callback_query(filters.regex('^cancel$'))
 async def cancel(bot, update):
     cancel_rename(update.message)
@@ -137,7 +143,6 @@ async def vid(bot, update, file, new_filename, workdir):
         c_caption = data[1]
     except:
         pass
-    thumb = data[0]
 
     duration = 0
     width = file.width if hasattr(file, "width") else 0
@@ -158,9 +163,7 @@ async def vid(bot, update, file, new_filename, workdir):
     else:
         caption = f"**{new_filename}**"
 
-    ph_path, cover_path = await get_thumbnail(bot, file, thumb, use_cover(user_id), f"{workdir}/source")
-    if not ph_path:
-        ph_path = await make_thumbnail(final_path, f"{workdir}/source/frame.jpg", duration)
+    ph_path, cover_path = await _pictures(bot, file, final_path, user_id, workdir)
     if not width:  # it was sent as a document, so Telegram doesn't know the video's size
         info = await probe(final_path)
         width, height = info["width"], info["height"]
@@ -183,7 +186,9 @@ async def vid(bot, update, file, new_filename, workdir):
     )
     if big and sent:
         await asyncio.sleep(2)
-        await bot.copy_message(update.from_user.id, sent.chat.id, sent.id)
+        # a copied message would lose the cover, so send the uploaded video again by its file ID (the bot's own one)
+        uploaded = await bot.get_messages(sent.chat.id, sent.id)
+        await bot.send_video(update.from_user.id, uploaded.video.file_id, caption=caption, video_cover=cover_path)
 
 
 @Client.on_callback_query(filters.regex("^upload_document$"))
@@ -198,7 +203,6 @@ async def doc(bot, update, file, new_filename, workdir):
         c_caption = data[1]
     except:
         pass
-    thumb = data[0]
     if c_caption:
         doc_list = ["filename", "filesize"]
         new_tex = escape_invalid_curly_brackets(c_caption, doc_list)
@@ -206,7 +210,7 @@ async def doc(bot, update, file, new_filename, workdir):
             filename=new_filename, filesize=humanbytes(file.file_size))
     else:
         caption = f"**{new_filename}**"
-    ph_path, _ = await get_thumbnail(bot, file, thumb, use_cover(user_id), f"{workdir}/source")
+    ph_path, _ = await _pictures(bot, file, final_path, user_id, workdir)
 
     value = 2090000000
     await ms.edit("🚀 Try To Upload...  ⚡")
@@ -239,7 +243,6 @@ async def aud(bot, update, file, new_filename, workdir):
     user_id = int(update.message.chat.id)
     data = find(user_id)
     c_caption = data[1]
-    thumb = data[0]
     if c_caption:
         aud_list = ["filename", "filesize", "duration"]
         new_tex = escape_invalid_curly_brackets(c_caption, aud_list)
@@ -248,7 +251,7 @@ async def aud(bot, update, file, new_filename, workdir):
     else:
         caption = f"**{new_filename}**"
 
-    ph_path, _ = await get_thumbnail(bot, file, thumb, use_cover(user_id), f"{workdir}/source")
+    ph_path, _ = await _pictures(bot, file, final_path, user_id, workdir)
 
     await ms.edit("🚀 Try To Upload...  ⚡")
     await bot.send_audio(

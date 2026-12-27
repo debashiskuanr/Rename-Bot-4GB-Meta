@@ -3,7 +3,7 @@ TgCrypto-pyrofork
 python-dotenv
 humanize
 pymongo>=4.13
-Pillow
+Pillow>=10.1
 hachoir
 dnspython
 Flask

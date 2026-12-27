@@ -1,7 +1,7 @@
 # plugins\thumbfunction.py
 import json
 from pyrogram import Client, filters
-from helper.database import find, delthumb, addthumb, use_cover
+from helper.database import find, delthumb, addthumb
 from helper.menus import keyboard
 
 @Client.on_message(filters.private & filters.command(['viewthumb']))
@@ -22,7 +22,7 @@ async def removethumb(client, message):
 async def addthumbs(client, message):
     file_id = str(message.photo.file_id)
     addthumb(message.chat.id, file_id)
-    note = "\n\nVideos with their own cover still use that cover. You can turn this off in Settings." if use_cover(message.chat.id) else ""
-    await message.answer("Thumbnail Saved Successfully ✅" + note, reply_markup=keyboard([("⚙️ Settings", "settings")]))
+    await message.answer("Thumbnail Saved Successfully ✅\n\nI use it for every file now.", reply_markup=keyboard(
+        [("🎬 Use each file's own picture", "pic_file")], [("⚙️ Settings", "settings")]))
 
 

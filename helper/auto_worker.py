@@ -18,9 +18,10 @@ from pyrogram import Client, enums
 from pyrogram.errors import FloodWait
 
 from helper import queue_db as qdb
-from helper.database import find as find_user_settings, use_cover
-from helper.media_tools import clean_metadata, get_thumbnail, has_av, make_thumbnail, probe
+from helper.database import find as find_user_settings, find_one
+from helper.media_tools import clean_metadata, has_av, probe
 from helper.name_cleaner import render_name, safe_name, split_ext
+from helper.pictures import picture_settings, prepare_pictures
 from helper.progress import humanbytes
 from helper.set import escape_invalid_curly_brackets
 
@@ -317,9 +318,9 @@ async def _process(job, workdir):
     else:
         new_name = render_name(pipe.get("rename_template") or "{name}", original, fallback_ext)
 
-    # 3. Owner settings (thumbnail / caption / metadata text from the existing per-user commands)
+    # 3. Owner settings (caption / metadata text from the existing per-user commands)
     owner = await asyncio.to_thread(find_user_settings, pipe["owner_id"]) or [None, None, False, None]
-    owner_thumb, owner_caption, _, owner_meta = owner
+    _, owner_caption, _, owner_meta = owner
     tag_text = pipe.get("metadata_text") if pipe.get("metadata_text") is not None else (owner_meta or "")
 
     # 4. Metadata: wipe everything old, write ours (stream copy, no re-encode)
@@ -337,12 +338,9 @@ async def _process(job, workdir):
         os.replace(path, final_path)
     _check_cancel()
 
-    # 5. Thumbnail: the video's cover (owner's setting), owner's photo, the file's thumbnail, else a frame from the video
-    cover_wanted = await asyncio.to_thread(use_cover, pipe["owner_id"])
-    thumb, cover = await get_thumbnail(client, media, owner_thumb, cover_wanted, workdir, _bot)
-    has_video = any(s["type"] == "video" for s in info["streams"])
-    if not thumb and has_video:
-        thumb = await make_thumbnail(final_path, os.path.join(workdir, "auto_thumb.jpg"), info["duration"])
+    # 5. Thumbnail and cover, with the owner's settings and watermark
+    settings = picture_settings(await asyncio.to_thread(find_one, pipe["owner_id"]))
+    thumb, cover = await prepare_pictures(client, media, final_path, settings, workdir, _bot)
 
     # 6. Caption
     template = pipe.get("caption_template") or owner_caption
@@ -356,6 +354,7 @@ async def _process(job, workdir):
 
     # 7. Upload straight to the destination channel
     upload_as = pipe.get("upload_as", "auto")
+    has_video = any(s["type"] == "video" for s in info["streams"])
     has_audio = any(s["type"] == "audio" for s in info["streams"])
     if upload_as == "auto":
         upload_as = "video" if has_video else ("audio" if has_audio else "document")

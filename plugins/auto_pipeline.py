@@ -101,6 +101,7 @@ def _pipe_text(p):
         f"<b>Rename:</b> {p.get('rename_mode', 'clean')} • template <code>{esc(p.get('rename_template', '{name}'))}</code>\n"
         f"<b>Metadata:</b> {meta}\n"
         f"<b>Caption:</b> {cap}\n"
+        f"<b>Thumbnail, cover and watermark:</b> from your /settings\n"
         f"<b>Upload as:</b> {p.get('upload_as', 'auto')}"
     )
 
