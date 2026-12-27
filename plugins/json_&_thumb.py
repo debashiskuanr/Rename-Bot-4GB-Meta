@@ -1,7 +1,10 @@
-from pyrogram import Client, filters
-from pyrogram.enums import ParseMode
-import os, json
+from pyrogram import Client, filters, raw, types
+from pyrogram.enums import ButtonStyle, ParseMode
+from pyrogram.file_id import FileId, FileUniqueType, b64_encode, rle_encode
+import os, json, math, struct
 from datetime import datetime
+from enum import Enum
+from html import escape
 
 
 # -------------------- CALLBACK -------------------- #
@@ -33,8 +36,6 @@ async def get_cover_command(client, message):
 
 @Client.on_message(filters.command("jsondump"))
 async def get_json_command(client, message):
-    if len(message.command) < 2 or message.command[1].lower() != "ok":
-        return await message.reply("⚠️ Usage: /jsondump ok")
     await jsondump(client, message)
 
 
@@ -102,34 +103,100 @@ async def download_cover(client, message):
 
 
 # ------------------- JSON FUNCTION LOGIC ------------------- #
-def pyrogram_to_dict(obj):
-    """Recursively convert Pyrogram object to JSON-friendly dict, skipping empty/None values."""
-    if isinstance(obj, list):
-        # Filter out completely empty items
-        result = [pyrogram_to_dict(i) for i in obj if i is not None]
-        return [r for r in result if r not in (None, {}, [], "")]
-    
-    if isinstance(obj, dict):
-        result = {k: pyrogram_to_dict(v) for k, v in obj.items() if v not in (None, {}, [], "")}
-        return {k: v for k, v in result.items() if v not in (None, {}, [], "")}
-    
-    if hasattr(obj, "__dict__"):
-        result = {k: pyrogram_to_dict(v) for k, v in vars(obj).items() 
-                  if not k.startswith("_") and v not in (None, {}, [], "")}
-        return {k: v for k, v in result.items() if v not in (None, {}, [], "")}
-    
-    if isinstance(obj, datetime):
-        return obj.isoformat()
-    
-    if isinstance(obj, bytes):
-        return obj.hex()
-    
-    # ✅ Preserve real JSON types
-    if obj is None or isinstance(obj, (bool, int, float)):
-        return obj
-    
-    return str(obj)  # fallback only
+FILES = ("animation", "audio", "document", "sticker", "video", "video_note", "voice")
 
+# Message fields that only Kurigram has (or that are handled separately below)
+SKIP = {"id", "photo", *FILES, "raw", "media", "service", "empty", "outgoing", "mentioned", "unread_media",
+        "channel_post", "pinned", "legacy", "silent", "scheduled", "from_scheduled", "edit_hidden",
+        "video_processing_pending", "views", "forwards", "reactions", "web_page", "topic", "matches", "command",
+        "reply_to_message_id", "reply_to_top_message_id", "reply_to_story_id", "reply_to_story_user_id"}
+
+# Kurigram name -> Bot API name
+RENAME = {"from_user": "from", "topic_message": "is_topic_message",
+          "automatic_forward": "is_automatic_forward", "from_offline": "is_from_offline"}
+CHAT_TYPES = {"bot": "private", "forum": "supergroup", "direct": "supergroup"}
+
+
+def pick(obj, *names):
+    """The given fields of an object as Bot API JSON, without the empty ones."""
+    result = {}
+    for name in names:
+        value = getattr(obj, name, None)
+        if value is None or value is False or value is ButtonStyle.DEFAULT or (isinstance(value, (str, list)) and not value):
+            continue
+        result[RENAME.get(name, name)] = math.ceil(value) if name == "duration" else to_bot_api(value)
+    return result
+
+
+def photo_sizes(file_id, sizes):
+    """Every size of a photo. Kurigram leaves one size out and gives all of them the same file_unique_id."""
+    fid = FileId.decode(file_id)
+    result = []
+    for size in sizes:
+        if isinstance(size, (raw.types.PhotoSize, raw.types.PhotoSizeProgressive)):
+            fid.thumbnail_size = size.type
+            unique_id = struct.pack("<iqB", FileUniqueType.PHOTO, fid.media_id, ord(size.type) + 5)
+            result.append({
+                "file_id": fid.encode(),
+                "file_unique_id": b64_encode(rle_encode(unique_id)),
+                "file_size": size.size if isinstance(size, raw.types.PhotoSize) else max(size.sizes),
+                "width": size.w,
+                "height": size.h,
+            })
+    return result
+
+
+def message_to_bot_api(message):
+    data = {"message_id": message.id, **pick(message, "from_user", "sender_chat", "chat", "date", "forward_origin")}
+
+    # The Bot API repeats the forward details in these older fields
+    origin = data.get("forward_origin", {})
+    for old, new in (("forward_from", "sender_user"), ("forward_from_chat", "chat"), ("forward_from_chat", "sender_chat"),
+                     ("forward_from_message_id", "message_id"), ("forward_signature", "author_signature"),
+                     ("forward_sender_name", "sender_user_name"), ("forward_date", "date")):
+        if new in origin:
+            data[old] = origin[new]
+
+    media = getattr(message.raw, "media", None)
+    if message.photo:
+        data["photo"] = photo_sizes(message.photo.file_id, media.photo.sizes)
+    for name in FILES:
+        file = getattr(message, name)
+        if not file:
+            continue
+        info = data[name] = pick(file, "duration", "length", "width", "height", "file_name", "mime_type",
+                                 "title", "performer", "emoji", "set_name")
+        if getattr(file, "video_cover", None):
+            info["cover"] = photo_sizes(file.video_cover.file_id, media.video_cover.sizes)
+        if getattr(file, "thumbs", None):
+            info["thumbnail"] = info["thumb"] = photo_sizes(file.thumbs[0].file_id, media.document.thumbs)[0]
+        info.update(pick(file, "file_id", "file_unique_id", "file_size"))
+
+    data.update(pick(message, "caption", "caption_entities"))
+    data.update(pick(message, *(k for k in vars(message) if k not in SKIP and not k.startswith("_"))))
+    return data
+
+
+def to_bot_api(obj):
+    """Turn a Kurigram object into the JSON that Telegram's Bot API gives for it."""
+    if isinstance(obj, list):
+        return [to_bot_api(i) for i in obj]
+    if isinstance(obj, datetime):
+        return int(obj.timestamp())
+    if isinstance(obj, Enum):
+        return obj.name.lower()
+    if isinstance(obj, types.Message):
+        return message_to_bot_api(obj)
+    if isinstance(obj, types.User):
+        return {"id": obj.id, "is_bot": bool(obj.is_bot),
+                **pick(obj, "first_name", "last_name", "username", "language_code", "is_premium")}
+    if isinstance(obj, types.Chat):
+        chat = pick(obj, "id", "title", "first_name", "last_name", "username", "type", "is_forum")
+        chat["type"] = CHAT_TYPES.get(chat.get("type"), chat.get("type"))
+        return chat
+    if hasattr(obj, "__dict__"):
+        return pick(obj, *(k for k in vars(obj) if k != "raw" and not k.startswith("_")))
+    return obj
 
 
 async def jsondump(client, message):
@@ -145,12 +212,11 @@ async def jsondump(client, message):
             target = replied
 
         # Convert only the real media message
-        msg_dict = pyrogram_to_dict(target)
-        json_str = json.dumps(msg_dict, indent=2, ensure_ascii=False)
+        json_str = json.dumps(to_bot_api(target), indent=4, ensure_ascii=False, default=str)
 
         for i in range(0, len(json_str), 4000):
             await message.reply(
-                f"<pre>{json_str[i:i+4000]}</pre>",
+                f"<pre>{escape(json_str[i:i+4000])}</pre>",
                 parse_mode=ParseMode.HTML
             )
 
