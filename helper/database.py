@@ -1,7 +1,8 @@
 # helper\database.py
 import pymongo
 import os
-from helper.date import add_date, day_start
+from datetime import datetime
+from helper.date import add_date, check_expi, day_start
 from config import *
 mongo = pymongo.MongoClient(DATABASE_URL)
 db = mongo[DATABASE_NAME]
@@ -111,6 +112,15 @@ def addpre(chat_id):
 
 def addpredata(chat_id):
     dbcol.update_one({"_id": chat_id}, {"$set": {"prexdate": None}})
+
+def end_plan(chat_id):
+    """Back to the Free plan when the paid plan is over. Returns its last date then, so the user can be told once."""
+    ends = find_one(chat_id)["prexdate"]
+    if ends and not check_expi(ends):
+        uploadlimit(chat_id, 2147483648)
+        usertype(chat_id, "Free")
+        addpredata(chat_id)
+        return datetime.fromtimestamp(ends).strftime('%Y-%m-%d')
 
 def daily(chat_id, date):
     dbcol.update_one({"_id": chat_id}, {"$set": {"daily": date}})

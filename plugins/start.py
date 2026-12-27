@@ -6,10 +6,9 @@ from pyrogram import Client, filters, enums
 from pyrogram.types import (InlineKeyboardButton, InlineKeyboardMarkup)
 from helper.progress import humanbytes
 from helper.database import botdata, find_one, total_user
-from helper.database import insert, find_one, new_day, usertype, uploadlimit, addpredata, total_rename, total_size
+from helper.database import insert, find_one, new_day, addpredata, total_rename, total_size
 from pyrogram.file_id import FileId
-from helper.date import check_expi
-from helper.menus import home_rows
+from helper.menus import check_plan, home_rows
 from helper.name_cleaner import literal
 from config import *
 
@@ -107,14 +106,14 @@ async def process_user_upload(client, message):
     prrename = bot_data['total_rename']
     prsize = bot_data['total_size']
 
+    await check_plan(client, user_id)
     user_deta = find_one(user_id)
     used_date = user_deta["date"]
     buy_date = user_deta["prexdate"]
-    paid = buy_date and check_expi(buy_date)
 
     c_time = time.time()
 
-    if paid:
+    if buy_date:
         LIMIT = 10
     else:
         LIMIT = 120
@@ -193,55 +192,43 @@ Upgrade Your Plan To Rename Files Larger Than 2GB.
                     )
                     return
 
-                pre_check = check_expi(buy_date)
-
-                if pre_check is True:
-                    await message.reply_text(
-                        f"""
+                await message.reply_text(
+                    f"""
 __What Do You Want Me To Do With This File ?__
 
 **File Name :** `{literal(filename)}`
 **File Size :** {humanize.naturalsize(file.file_size)}
 **DC ID :** {dcid}
-                        """,
-                        reply_markup=InlineKeyboardMarkup(
+                    """,
+                    reply_markup=InlineKeyboardMarkup(
+                        [
                             [
-                                [
-                                    InlineKeyboardButton("📝 𝐌𝐚𝐧𝐮𝐚𝐥 𝗥𝗲𝗻𝗮𝗺𝗲", callback_data="rename"),
-                                    InlineKeyboardButton("🤖 AI Rᴇɴᴀᴍᴇ", callback_data = "airename"),
+                                InlineKeyboardButton("📝 𝐌𝐚𝐧𝐮𝐚𝐥 𝗥𝗲𝗻𝗮𝗺𝗲", callback_data="rename"),
+                                InlineKeyboardButton("🤖 AI Rᴇɴᴀᴍᴇ", callback_data = "airename"),
                                     
-                                ],
-                                [
-                                    InlineKeyboardButton("⚡ Lᴀɴɢ Dᴇᴛᴇᴄᴛ", callback_data = "detect_language"),
-                                    InlineKeyboardButton("🌐 AI Lᴀɴɢ Dᴇᴛᴇᴄᴛ", callback_data = "ai_detect_language")
-                                ],
-                                [
-                                    InlineKeyboardButton("⚡Instant Lᴀɴɢ Dᴇᴛᴇᴄᴛ", callback_data = "ffprobe_detect_language"),
-                                ],
-                                [
-                                    InlineKeyboardButton("🖼  𝗗𝗼𝘄𝗻𝗹𝗼𝗮𝗱 𝗧𝗵𝘂𝗺𝗯", callback_data="getthumb"),
-                                    *cover_button
-                                ],
-                                [
+                            ],
+                            [
+                                InlineKeyboardButton("⚡ Lᴀɴɢ Dᴇᴛᴇᴄᴛ", callback_data = "detect_language"),
+                                InlineKeyboardButton("🌐 AI Lᴀɴɢ Dᴇᴛᴇᴄᴛ", callback_data = "ai_detect_language")
+                            ],
+                            [
+                                InlineKeyboardButton("⚡Instant Lᴀɴɢ Dᴇᴛᴇᴄᴛ", callback_data = "ffprobe_detect_language"),
+                            ],
+                            [
+                                InlineKeyboardButton("🖼  𝗗𝗼𝘄𝗻𝗹𝗼𝗮𝗱 𝗧𝗵𝘂𝗺𝗯", callback_data="getthumb"),
+                                *cover_button
+                            ],
+                            [
                                     
-                                    InlineKeyboardButton("{..} 𝗝𝘀𝗼𝗻𝗱𝘂𝗺𝗽", callback_data="jsondump"),
-                                    InlineKeyboardButton("✖️ 𝗖𝗮𝗻𝗰𝗲𝗹", callback_data="cancel")
-                                ]
+                                InlineKeyboardButton("{..} 𝗝𝘀𝗼𝗻𝗱𝘂𝗺𝗽", callback_data="jsondump"),
+                                InlineKeyboardButton("✖️ 𝗖𝗮𝗻𝗰𝗲𝗹", callback_data="cancel")
                             ]
-                        )
+                        ]
                     )
+                )
 
-                    total_rename(int(botid), prrename)
-                    total_size(int(botid), prsize, file.file_size)
-
-                else:
-                    uploadlimit(user_id, 2147483648)
-                    usertype(user_id, "Free")
-
-                    await message.reply_text(
-                        f"Your Plan Expired On {buy_date}"
-                    )
-                    return
+                total_rename(int(botid), prrename)
+                total_size(int(botid), prsize, file.file_size)
 
             else:
                 await message.reply_text(
@@ -261,12 +248,6 @@ Upgrade Your Plan To Rename Files Larger Than 2GB.
                 return
 
         else:
-            if buy_date:
-                pre_check = check_expi(buy_date)
-                if pre_check is False:
-                    uploadlimit(user_id, 2147483648)
-                    usertype(user_id, "Free")
-
             filesize = humanize.naturalsize(file.file_size)
             fileid = file.file_id
 

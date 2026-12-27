@@ -1,16 +1,15 @@
 # plugins\myplan.py
 from pyrogram import Client, filters
-from helper.database import find_one, new_day
+from helper.database import end_plan, find_one, new_day
 from datetime import datetime
 from helper.progress import humanbytes
-from helper.date import check_expi
-from helper.database import uploadlimit, usertype
-from helper.menus import STYLE, keyboard, show
+from helper.menus import PLAN_ENDED, STYLE, keyboard, show
 
 
 
 
 def plan_page(person):
+    ended = end_plan(person.id)
     new_day(person.id)
     _newus = find_one(person.id)
     used = _newus["used_limit"]
@@ -18,19 +17,16 @@ def plan_page(person):
     remain = int(limit) - int(used)
     user = _newus["usertype"]
     ends = _newus["prexdate"]
-    if ends:
-        pre_check = check_expi(ends)
-        if pre_check == False:
-            uploadlimit(person.id, 2147483652)
-            usertype(person.id, "Free")
     if ends == None:
         text = f"<b>User ID :</b> <code>{person.id}</code> \n<b>Name :</b> {person.mention} \n\n<b>🏷 Plan :</b> {user} \n\n✓ Upload 2GB Files \n✓ Daily Upload : {humanbytes(limit)} \n✓ Today Used : {humanbytes(used)} \n✓ Remain : {humanbytes(remain)} \n✓ Timeout : 2 Minutes \n✓ Parallel process : Unlimited \n✓ Time Gap : Yes \n\n<b>Validity :</b> Lifetime"
     else:
         normal_date = datetime.fromtimestamp(ends).strftime('%Y-%m-%d')
         text = f"<b>User ID :</b> <code>{person.id}</code> \n<b>Name :</b> {person.mention} \n\n<b>🏷 Plan :</b> {user} \n\n✓ High Priority \n✓ Upload 4GB Files \n✓ Daily Upload : {humanbytes(limit)} \n✓ Today Used : {humanbytes(used)} \n✓ Remain : {humanbytes(remain)} \n✓ Timeout : 0 Second \n✓ Parallel process : Unlimited \n✓ Time Gap : Yes \n\n<b>Your Plan Ends On :</b> {normal_date}"
+    if ended:
+        text = PLAN_ENDED.format(ended) + "\n\n" + text
 
     return text, keyboard(
-        [] if ends and check_expi(ends) else [("💳 Upgrade", "upgrade")],
+        [] if ends else [("💳 Upgrade", "upgrade")],
         [("🔙 Settings", "settings"), ("✖️ Close", "cancel")],
     )
 

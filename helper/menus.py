@@ -7,10 +7,12 @@ from pyrogram.errors import MessageNotModified
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
 
 from config import ADMINS
+from helper.database import end_plan
 
 STYLE = {"parse_mode": ParseMode.HTML, "link_preview_options": LinkPreviewOptions(is_disabled=True)}
 
 FILE_GONE = "❌ The original file was deleted. Please send it again."
+PLAN_ENDED = "<b>Your plan ended on {}. You are on the Free plan now.</b>"
 
 # user ID -> (ID of the question message, function for the answer, accept files too?)
 waiting = {}
@@ -55,6 +57,13 @@ async def sent_file(client, message):
     if file and file.media:
         return file
     await message.answer(FILE_GONE)
+
+
+async def check_plan(client, user_id):
+    """Call this before using the user's limits. Tells the user once when the paid plan has ended."""
+    ended = end_plan(user_id)
+    if ended:
+        await client.send_message(user_id, PLAN_ENDED.format(ended), reply_markup=keyboard([("💳 Upgrade", "upgrade")]), **STYLE)
 
 
 async def ask(query, question, save, back, *rows, files=False):

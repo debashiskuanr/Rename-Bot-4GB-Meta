@@ -12,7 +12,7 @@ from hachoir.metadata import extractMetadata
 from hachoir.parser import createParser
 from helper.database import *
 from helper.media_tools import probe
-from helper.menus import FILE_GONE, sent_file
+from helper.menus import FILE_GONE, check_plan, sent_file
 from helper.pictures import picture_settings, prepare_pictures
 from helper.smart_name import NAME_FORMAT, add_tag, file_details, new_caption
 import os, random, time, asyncio, humanize
@@ -43,6 +43,7 @@ def _rename_job(handler):
     @functools.wraps(handler)
     async def run(bot, update):
         await update.answer("Piracy is Crime...", show_alert=False)
+        await check_plan(bot, update.from_user.id)
         ms = update.message
         key = (ms.chat.id, ms.id)
         if key in running:  # button pressed twice
