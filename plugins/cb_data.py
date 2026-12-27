@@ -1,5 +1,6 @@
 # Rename-Bot-4GB-Meta-main\plugins\cb_data.py
 import functools
+import html
 import os
 import shutil
 from helper.name_cleaner import safe_name, split_ext
@@ -11,6 +12,7 @@ from hachoir.parser import createParser
 from helper.database import *
 from helper.media_tools import probe
 from helper.pictures import picture_settings, prepare_pictures
+from helper.smart_name import NAME_FORMAT, add_tag, file_details, new_caption
 import os, random, time, asyncio, humanize
 from PIL import Image
 from datetime import timedelta
@@ -23,7 +25,6 @@ from helper.ffmpeg import (
 from iso639 import languages
 
 from helper.progress import humanbytes
-from helper.set import escape_invalid_curly_brackets
 from config import *
 from helper.media_scanner import extract_media_info
 
@@ -68,7 +69,7 @@ def _rename_job(handler):
 
 
 async def _fetch(bot, ms, file, new_filename, workdir):
-    """Download the file, then apply the AI name and the metadata if wanted. Returns (path to upload, file name)."""
+    """Download the file, then apply the AI name, the user's tag and the metadata if wanted. Returns (path to upload, file name)."""
     path = await bot.download_media(
         message=file,
         file_name=f"{workdir}/source/file{split_ext(file.file_name)[1]}",
@@ -78,9 +79,11 @@ async def _fetch(bot, ms, file, new_filename, workdir):
     if not path:
         raise StopTransmission  # cancelled
 
+    user = find_one(ms.chat.id)
     if new_filename == "AI_Renamer":
-        step(ms, "🤖 AI Is Detecting The Language...  ⚡")
-        new_filename = safe_name(await ai_rename_file(bot, path, file.file_name or "file.mkv"))
+        step(ms, "🤖 AI Is Making The New Name...  ⚡")
+        new_filename = await ai_rename_file(path, file.file_name or "", ms.reply_to_message.caption, user.get("name_format") or NAME_FORMAT)
+    new_filename = add_tag(new_filename, user.get("name_tag"))
 
     final_path = f"{workdir}/{new_filename}"
     _, _, use_metadata, metadata = find(ms.chat.id)
@@ -88,6 +91,19 @@ async def _fetch(bot, ms, file, new_filename, workdir):
         return final_path, new_filename
     os.rename(path, final_path)
     return final_path, new_filename
+
+
+async def _caption(ms, file, final_path, file_name):
+    """The user's caption with the file's details filled in, or just the file name."""
+    user = find_one(ms.chat.id)
+    if not user["caption"]:
+        return f"**{file_name}**"
+    info = await probe(final_path)
+    own_name = file_name.removeprefix(user.get("name_tag") or "")
+    return new_caption(user["caption"], {
+        **file_details(own_name, file.file_name, ms.reply_to_message.caption, info),
+        "filename": file_name, "filesize": humanbytes(file.file_size), "duration": str(timedelta(seconds=info["duration"])) if info["duration"] else "",
+    })
 
 
 async def _pictures(bot, file, final_path, user_id, workdir):
@@ -139,11 +155,6 @@ async def vid(bot, update, file, new_filename, workdir):
     step(ms, "🖼 Preparing The Thumbnail...  ⚡")
 
     user_id = int(update.message.chat.id)
-    data = find(user_id)
-    try:
-        c_caption = data[1]
-    except:
-        pass
 
     duration = 0
     width = file.width if hasattr(file, "width") else 0
@@ -156,13 +167,7 @@ async def vid(bot, update, file, new_filename, workdir):
             duration = metadata.get("duration").seconds
 
 
-    if c_caption:
-        vid_list = ["filename", "filesize", "duration"]
-        new_tex = escape_invalid_curly_brackets(c_caption, vid_list)
-        caption = new_tex.format(filename=new_filename, filesize=humanbytes(
-            file.file_size), duration=timedelta(seconds=duration))
-    else:
-        caption = f"**{new_filename}**"
+    caption = await _caption(ms, file, final_path, new_filename)
 
     ph_path, cover_path = await _pictures(bot, file, final_path, user_id, workdir)
     if not width:  # it was sent as a document, so Telegram doesn't know the video's size
@@ -200,18 +205,7 @@ async def doc(bot, update, file, new_filename, workdir):
     step(ms, "🖼 Preparing The Thumbnail...  ⚡")
 
     user_id = int(update.message.chat.id)
-    data = find(user_id)
-    try:
-        c_caption = data[1]
-    except:
-        pass
-    if c_caption:
-        doc_list = ["filename", "filesize"]
-        new_tex = escape_invalid_curly_brackets(c_caption, doc_list)
-        caption = new_tex.format(
-            filename=new_filename, filesize=humanbytes(file.file_size))
-    else:
-        caption = f"**{new_filename}**"
+    caption = await _caption(ms, file, final_path, new_filename)
     ph_path, _ = await _pictures(bot, file, final_path, user_id, workdir)
 
     value = 2090000000
@@ -244,15 +238,7 @@ async def aud(bot, update, file, new_filename, workdir):
     if metadata and metadata.has("duration"):
         duration = metadata.get('duration').seconds
     user_id = int(update.message.chat.id)
-    data = find(user_id)
-    c_caption = data[1]
-    if c_caption:
-        aud_list = ["filename", "filesize", "duration"]
-        new_tex = escape_invalid_curly_brackets(c_caption, aud_list)
-        caption = new_tex.format(filename=new_filename, filesize=humanbytes(
-            file.file_size), duration=timedelta(seconds=duration))
-    else:
-        caption = f"**{new_filename}**"
+    caption = await _caption(ms, file, final_path, new_filename)
 
     ph_path, _ = await _pictures(bot, file, final_path, user_id, workdir)
 
@@ -288,32 +274,29 @@ async def ai_detect_language_handler(bot, update):
 
     # Initial status
     ms = await update.message.answer(
-        "<b>🎧 Preparing to download first 10% & detect languages...</b>",
+        "<b>🎧 Reading The File...</b>",
         reply_parameters=ReplyParameters(message_id=message.id)
     )
 
     overall_start = time.time()
 
     try:
-        lang_results = await smart_language_detection(
-            bot,        # client
-            message,    # original message with media
-            ms=ms
-        )
+        lang_results = await smart_language_detection(message, ms)
     except Exception as e:
         print(f"❌ detect_language_handler error: {e}")
-        await ms.edit("<b>❌ Error while detecting language.</b>")
+        await ms.edit(f"<b>❌ Error while detecting language:</b>\n<code>{html.escape(str(e))}</code>")
         return
 
     if not lang_results:
-        await ms.edit("<b>❌ No audio streams or language could be detected.</b>")
+        await ms.edit("<b>❌ No audio track found in this file.</b>")
         return
 
     total_elapsed = int(time.time() - overall_start)
 
     # Build result text
-    lines = ["<b>✅ Language detection complete (first 10% of file):</b>", ""]
-    for idx, lang in lang_results.items():
+    lines = ["<b>✅ Language detection complete:</b>", ""]
+    for idx, heard in enumerate(lang_results):
+        lang = f"{heard[0]} ({heard[1]:.1%})" if heard else "No clear speech found"
         lines.append(f"▫️ <b>Audio Track {idx + 1}:</b> {lang}")
 
     lines.append(f"\n⏱ <b>Total time:</b> {total_elapsed}s")

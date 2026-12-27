@@ -65,6 +65,11 @@ def setpicture(chat_id, **settings):
     dbcol.update_one({"_id": chat_id}, {"$set": settings})
 
 
+def setname(chat_id, **settings):
+    """name_format: how the AI writes new names, name_tag: the text in front of every new name. None: not set."""
+    dbcol.update_one({"_id": chat_id}, {"$set": settings})
+
+
 # ============= Metadata Function Code =============== #
 
 def setmeta(chat_id, bool_meta):

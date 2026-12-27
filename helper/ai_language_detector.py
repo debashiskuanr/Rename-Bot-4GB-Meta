@@ -4,7 +4,10 @@ import asyncio
 import os
 import logging
 import platform
+import tempfile
 import psutil
+
+from helper.media_tools import lang_name, run
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -118,48 +121,41 @@ def get_model():
     return _model
 
 
-async def ai_detect_audio_language(audio_path: str) -> str:
-    """
-    Detects the spoken language of an audio file using Faster-Whisper.
-    """
-    loop = asyncio.get_running_loop()
-    model = await loop.run_in_executor(None, get_model)  # load off the event loop
+async def ai_detect_languages(source, info):
+    """The spoken language of each audio track as (language, probability), or None when no clear speech was found.
+    source: a file or a link. info: probe() of it."""
+    model = await asyncio.to_thread(get_model)  # load off the event loop
     if not model:
-        print("⚠️ Model not initialized. Skipping detection.")
-        return None
+        raise RuntimeError("The AI model could not be loaded")
+    tracks = sum(s["type"] == "audio" for s in info["streams"])
+    # Samples from different places, to hit dialogue and not only songs or silent scenes
+    places = (.15, .35, .45, .55, .75, .85) if info["duration"] > 600 else (.3, .6) if info["duration"] > 60 else (0,)
+    seconds = 10 if len(places) > 1 else 30
+    sound = [b""] * tracks
+    with tempfile.TemporaryDirectory() as folder:
+        for i, place in enumerate(places):
+            # ffmpeg reads the sound (16 kHz, one channel), because faster-whisper's own reader fails with the newest PyAV
+            cmd = ["ffmpeg", "-v", "error", "-ss", str(int(info["duration"] * place)), "-i", source]
+            for n in range(tracks):
+                cmd += ["-map", f"0:a:{n}", "-t", str(seconds), "-ac", "1", "-ar", "16000", "-f", "s16le",
+                        f"{folder}/{i}_{n}"]
+            _, _, err = await run(cmd, timeout=180)
+            for n in range(tracks):
+                if os.path.exists(f"{folder}/{i}_{n}"):
+                    with open(f"{folder}/{i}_{n}", "rb") as f:
+                        sound[n] += f.read()
+    if not any(sound):
+        print("❌ ffmpeg ::", err.decode(errors="ignore")[-500:])
+        raise RuntimeError("The sound could not be read")
+    return [await asyncio.to_thread(_listen, model, track) for track in sound]
 
-    if not os.path.exists(audio_path):
-        print(f"❌ Audio file not found: {audio_path}")
-        return None
 
-    print(f"🎙 Detecting language for: {audio_path}")
-
-    try:
-        loop = asyncio.get_running_loop()
-        
-        def process():
-            segments, info = model.transcribe(audio_path, beam_size=1)
-            return info
-
-        info = await loop.run_in_executor(None, process)
-
-        lang_code = info.language
-        probability = info.language_probability
-
-        LANG_MAP = {
-            "en": "English", "hi": "Hindi", "bn": "Bengali", "ta": "Tamil",
-            "te": "Telugu", "ml": "Malayalam", "or": "Odia", "pa": "Punjabi",
-            "kn": "Kannada", "gu": "Gujarati", "mr": "Marathi", "ur": "Urdu",
-            "zh": "Chinese", "ko": "Korean", "ja": "Japanese", "ar": "Arabic",
-            "es": "Spanish", "fr": "French", "ru": "Russian", "pt": "Portuguese",
-            "id": "Indonesian", "de": "German", "it": "Italian", "tr": "Turkish",
-        }
-
-        detected_language = LANG_MAP.get(lang_code, lang_code.title())
-        
-        print(f"✅ Detected: {detected_language} (Code: {lang_code}, Prob: {probability:.2f})")
-        return detected_language, float(probability)
-
-    except Exception as e:
-        print(f"❌ ERROR detecting language: {e}")
-        return "Unknown", 0.0
+def _listen(model, sound):
+    import numpy as np
+    audio = np.frombuffer(sound, np.int16).astype(np.float32) / 32768
+    code, probability, chances = model.detect_language(audio, vad_filter=True, language_detection_segments=2)
+    chances = dict(chances)
+    if code in ("hi", "ur") and chances["hi"] > 0.1:  # they sound the same to the AI
+        code, probability = "hi", chances["hi"] + chances["ur"]
+    print(f"✅ Detected: {code} ({probability:.2f})")
+    return (lang_name(code), probability) if probability >= 0.5 else None  # music and silence stay below

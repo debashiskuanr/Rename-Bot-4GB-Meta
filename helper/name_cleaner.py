@@ -10,7 +10,8 @@ _TLDS = r"com|in|net|org|me|xyz|io|cc|to|co|link|site|online|club|vip|info|biz|l
 _STOP = r"[^\s\]\)\}]+"
 _URL = re.compile(
     r"(?:https?://" + _STOP + r"|www\." + _STOP + r"|t\.me/" + _STOP +
-    r"|\b(?:[a-z0-9]+(?:-[a-z0-9]+)*\.)+(?:" + _TLDS + r")\b)", re.I)
+    # A bare link stands alone ("site.org"); inside a dotted name only "site.com" is one, not "HEVC.Org.Hindi"
+    r"|(?<![\w.-])(?:[a-z0-9-]+\.){1,2}(?:" + _TLDS + r")(?![\w.])|(?<![^\W_])[a-z0-9-]{4,}\.(?:com|net|xyz)\b)", re.I)
 _MENTION = re.compile(r"@\w+")
 _JUNK_BRACKET = re.compile(r"[\[\(\{][^\]\)\}]*(?:\b(?:" + JUNK_WORDS + r")\b|@)[^\]\)\}]*[\]\)\}]", re.I)
 _EMPTY_BRACKET = re.compile(r"[\[\(\{]\s*[-_.\s]*[\]\)\}]")

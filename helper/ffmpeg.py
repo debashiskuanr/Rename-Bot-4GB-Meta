@@ -10,12 +10,12 @@ import json
 import subprocess
 # from .geminiAI import get_metadata_from_gemini
 from config import LOG_CHANNEL, PORT
-from .ai_language_detector import ai_detect_audio_language
+from .ai_language_detector import ai_detect_languages
 from .stream_utils import get_hash
 from .media_tools import clean_metadata, probe
+from .name_cleaner import clean_name, split_ext
 from .progress import running, step
-
-from pymediainfo import MediaInfo
+from .smart_name import must_listen, new_name, read_details
 
 
 
@@ -34,93 +34,22 @@ async def add_metadata(input_path, output_path, metadata, ms):
     return None
 
 
-async def ai_rename_file(bot, file_path, file_name):
-    try:
-        print(f"📌 Checking available audio tracks in: {file_path}")
-        print("The Fil Name ::",file_name)
-
-        AI_FILES_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "AI_Files")
-        os.makedirs(AI_FILES_DIR, exist_ok=True)  # ensure folder exists
-
-        # Step 1: get streams using helper
-        info = await probe(file_path)
-        streams = [s for s in info["streams"] if s["type"] == "audio"]
-        start = 300 if info["duration"] > 360 else 0  # skip the intro, but only if the file is long enough
-
-        print(f"🎧 Audio streams found: {streams}")
-
-
-        extracted_files = []
-
-        # Step 2: extract each audio stream
-        for i, stream_index in enumerate(streams):
-            temp_file = f"{file_path}_audio{i}.aac"
-
-            # Extract short segment for language detection
-            command = [
-                "ffmpeg", "-y",
-                "-i", file_path,
-                "-ss", str(start),
-                "-t", "00:10:00",       # 2-minute clip
-                "-map", f"0:a:{i}",
-                "-c:a", "aac",
-                temp_file
-            ]
-            proc = await asyncio.create_subprocess_exec(
-                *command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
-            await proc.communicate()
-
-            if not os.path.exists(temp_file):
-                print(f"❌ Failed audio stream {i}")
-                continue
-
-            # Step 3: detect language
-            detected = await ai_detect_audio_language(temp_file)  # (language, probability) or None
-            print(f"🌐 Stream {i} detected language: {detected}")
-
-            # Step 4: append detected language to file name
-            if detected and detected[0] != "Unknown":
-                name, ext = os.path.splitext(file_name)
-                file_name = f"{name}_{detected[0]}{ext}"
-                print(f"📝 Updated file name: {file_name}")
-
-            # # Step 5: rename & move to AI_Files folder
-            # output_file = os.path.join(AI_FILES_DIR, f"{base_name}_audio{i}_{detected_language}.aac")
-            # os.rename(temp_file, output_file)
-            # extracted_files.append(output_file)
-
-            # # Step 6: send to log channel
-            # await bot.send_document(
-            #     LOG_CHANNEL,
-            #     output_file,
-            #     caption=f"🎵 Audio Stream {i} ({detected_language}) – 10:00–12:00"
-            # )
-            # print(f"✅ Extracted audio stream {i} → {output_file}")
-
-            # Step 7: cleanup temp files (if any remain)
-            if os.path.exists(temp_file):
-                os.remove(temp_file)
-
-        return file_name
-
-    except Exception as e:
-        print("❌ Error at audio extractor :: ", e)
-        return file_name
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+async def ai_rename_file(file_path, file_name, caption, template):
+    """A clean name made from the old name, the caption and the file itself.
+    The AI listens only when none of them tells the language."""
+    info = await probe(file_path)
+    ext = split_ext(file_name)[1] or ".mkv"
+    kinds = [s["type"] for s in info["streams"]]
+    if "audio" in kinds and "video" not in kinds:  # music
+        return clean_name(file_name)[0] + ext
+    details = read_details(file_name, caption, info)
+    if must_listen(details, info):
+        try:
+            heard = await ai_detect_languages(file_path, info)
+            details = read_details(file_name, caption, info, [h and h[0] for h in heard])
+        except Exception as e:
+            print("❌ The AI could not listen to the file ::", e)
+    return new_name(template, details, ext)
 
 
 async def probe_media_with_ffprobe(client, message, temp_dir="downloads"):
@@ -229,206 +158,13 @@ async def probe_media_with_ffprobe(client, message, temp_dir="downloads"):
 
 
 
-async def smart_language_detection(client, message, ms=None):
-    temp_dir = "downloads"
-    os.makedirs(temp_dir, exist_ok=True)
-
-    media = message.video or message.document or message.audio
-    if not media:
-        print("❌ No media in message.")
-        return {}
-
-
-    
-    if ms:
-        try:
-            await ms.edit("<b>🔗 Generating Stream Link...</b>")
-        except:
-            pass
-
-    try:
-        from config import PORT
-        from .stream_utils import get_hash
-        stream_url = f"http://127.0.0.1:{PORT}/{message.chat.id}/{message.id}?hash={get_hash(message.chat.id, message.id)}"
-    except Exception as e:
-        print(f"❌ Failed to generate stream URL: {e}")
-        return {}
-
-
-    duration = getattr(media, "duration", None)
-    if not duration:
-        duration = await probe_duration_from_stream(stream_url)
-
-    # 🟢 NEW: Calculate 3 different points in the movie (15%, 50%, and 85%) 
-    # to guarantee we hit actual dialogue and avoid long silent/action scenes.
-    if duration > 600:
-        offsets = [int(duration * 0.15), int(duration * 0.35), int(duration * 0.45), int(duration * 0.55), int(duration * 0.75), int(duration * 0.85)]
-    elif duration > 60:
-        offsets = [int(duration * 0.30), int(duration * 0.60)]
-    else:
-        offsets = [0]
-        
-    clip_seconds = 6 # 10 seconds per clip
-
-    # --- 1. EXTRACT MULTIPLE AUDIO CLIPS (SUPER FAST) ---
-    temp_clips = []
-    
-    if ms:
-        try:
-            await ms.edit(f"<b>✂️ Extracting {len(offsets)} audio samples to find clear dialogue...</b>")
-        except:
-            pass
-
-    for i, offset in enumerate(offsets):
-        clip_path = os.path.join(temp_dir, f"audio_clip_{message.id}_{i}.mkv")
-        cmd_extract = [
-            "ffmpeg", "-y",
-            "-ss", str(offset),
-            "-i", stream_url,
-            "-t", str(clip_seconds),
-            "-map", "0:a",      # Grab ALL audio tracks
-            "-vn", "-sn",       # NO video, NO subtitles
-            "-c:a", "copy",     # Direct copy
-            clip_path
-        ]
-        
-        proc = await asyncio.create_subprocess_exec(
-            *cmd_extract,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
-        )
-        await proc.communicate()
-
-        if os.path.exists(clip_path) and os.path.getsize(clip_path) > 1024:
-            temp_clips.append(clip_path)
-
-    if not temp_clips:
-        print("❌ Failed to extract audio samples.")
-        return {}
-
-    # --- 2. STITCH CLIPS TOGETHER ---
-    sample_mkv = os.path.join(temp_dir, f"final_audio_sample_{message.id}.mkv")
-    concat_txt_path = os.path.join(temp_dir, f"concat_{message.id}.txt")
-
-    with open(concat_txt_path, "w") as f:
-        for clip in temp_clips:
-            f.write(f"file '{os.path.abspath(clip)}'\n")
-
-    cmd_concat = [
-        "ffmpeg", "-y",
-        "-f", "concat",
-        "-safe", "0",
-        "-i", concat_txt_path,
-        "-map", "0",
-        "-c", "copy",
-        sample_mkv
-    ]
-
-    proc = await asyncio.create_subprocess_exec(
-        *cmd_concat,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE
-    )
-    await proc.communicate()
-
-    # Cleanup individual clips
-    for clip in temp_clips:
-        try: os.remove(clip)
-        except: pass
-    try: os.remove(concat_txt_path)
-    except: pass
-
-    # --- 3. PROCESS WITH WHISPER AI ---
-    media_info = MediaInfo.parse(sample_mkv)
-    audio_tracks = [t for t in media_info.tracks if t.track_type == "Audio"]
-    
-    results = {}
-    
-    if ms:
-        try:
-            await ms.edit(f"<b>🎙 Running AI detection on {len(audio_tracks)} audio tracks...</b>")
-        except:
-            pass
-
-    for idx, track in enumerate(audio_tracks):
-        temp_audio = os.path.join(temp_dir, f"temp_audio_{message.id}_{idx}.aac")
-        
-        cmd_extract_audio = [
-            "ffmpeg", "-y",
-            "-i", sample_mkv,
-            "-map", f"0:a:{idx}",
-            "-c:a", "aac",
-            temp_audio
-        ]
-        proc = await asyncio.create_subprocess_exec(
-            *cmd_extract_audio,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
-        )
-        await proc.communicate()
-        
-        if os.path.exists(temp_audio):
-            try:
-                res = await ai_detect_audio_language(temp_audio)
-                if res and isinstance(res, tuple):
-                    detected_lang, prob = res
-                    # Ensure prob is not None before math
-                    safe_prob = prob if prob is not None else 0.0
-                    results[idx] = f"{detected_lang} ({(safe_prob * 100):.1f}%)"
-                else:
-                    results[idx] = "Unknown"
-            except Exception as e:
-                print(f"Error detecting language for track {idx}: {e}")
-                results[idx] = "Error"
-            finally:
-                try: os.remove(temp_audio)
-                except: pass
-
-    try: os.remove(sample_mkv)
-    except: pass
-    
-    return results
-
-
-
-
-
-
-
-
-async def probe_duration_from_stream(stream_url):
-    cmd = [
-        "ffprobe",
-        "-v", "error",
-        "-show_entries", "format=duration",
-        "-of", "json",
-        stream_url
-    ]
-
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE
-    )
-
-    stdout, stderr = await proc.communicate()
-
-    if proc.returncode != 0:
-        print("❌ ffprobe failed:", stderr.decode())
-        return None
-
-    try:
-        data = json.loads(stdout.decode())
-        return float(data["format"]["duration"])
-    except:
-        return None
-
-
-
-
-
-
-
-
-
-
+async def smart_language_detection(message, ms):
+    """The language spoken in each audio track, from short samples of the file on Telegram (it is not downloaded whole).
+    A list of (language, probability), or None for a track without clear speech."""
+    source = f"http://127.0.0.1:{PORT}/{message.chat.id}/{message.id}?hash={get_hash(message.chat.id, message.id)}"
+    info = await probe(source)
+    tracks = sum(s["type"] == "audio" for s in info["streams"])
+    if not tracks:
+        return []
+    await ms.edit(f"<b>🎙 AI Is Listening To {tracks} Audio Track{'s' if tracks > 1 else ''}...</b>")
+    return await ai_detect_languages(source, info)

@@ -1,15 +1,17 @@
 # plugins/settings.py
-"""Settings with buttons: thumbnail, watermark, caption and metadata.
+"""Settings with buttons: thumbnail, watermark, file name, caption and metadata.
 Also passes on the answers to menu questions."""
 import asyncio
+import re
 
 from pyrogram import Client, StopPropagation, filters
 
 from helper.ask import cancel_ask
-from helper.database import addcaption, delcaption, delthumb, find_one, insert, setmeta, setmetacode, setpicture
+from helper.database import addcaption, delcaption, delthumb, find_one, insert, setmeta, setmetacode, setname, setpicture
 from helper.menus import STYLE, ask, esc, keyboard, show, waiting
 from helper.pictures import (WM_COLORS, WM_MAX_LENGTH, WM_MAX_LINES, WM_PLACES, WM_SIZES, WM_STRENGTHS,
                              picture_settings, sample_picture, undrawable)
+from helper.smart_name import CAPTION_FIELDS, DOT_FORMAT, FIELDS, NAME_FORMAT, add_tag, field_list, new_caption, new_name
 from script import script
 
 
@@ -31,12 +33,13 @@ def settings_page(user_id):
         "<b>⚙️ Your settings</b>\n\n"
         f"🖼 <b>Thumbnail:</b> {picture}\n"
         f"💧 <b>Watermark:</b> {'on' if s['wm'] else 'off'}\n"
+        f"📁 <b>Tag in file names:</b> {esc(user.get('name_tag') or 'off')}\n"
         f"💬 <b>Caption:</b> {'your caption' if user.get('caption') else 'file name'}\n"
         f"🏷 <b>Metadata:</b> {'on' if user.get('metadata') else 'off'}\n\n"
         "Tap a button to change it."
     )
     return text, keyboard(
-        [("🖼 Thumbnail & Watermark", "thumbnail")],
+        [("🖼 Thumbnail & Watermark", "thumbnail"), ("📁 File Name", "filename")],
         [("💬 Caption", "caption"), ("🏷 Metadata", "metadata")],
         [("💳 My Plan", "myplan"), ("🏠 Home", "home")],
     )
@@ -78,9 +81,30 @@ def watermark_page(user_id):
     )
 
 
+def filename_page(user_id):
+    user = _user(user_id)
+    form, tag = user.get("name_format") or NAME_FORMAT, user.get("name_tag")
+    own = form not in (NAME_FORMAT, DOT_FORMAT)
+    known = FIELDS if own else {**FIELDS, **dict.fromkeys(("year", "edition", "pack", "video", "dub"), "")}  # a usual file
+    example = add_tag(new_name(form, known, ".mkv"), tag)
+    text = f"<b>📁 File name</b>\n\n<b>AI rename writes names like this:</b>\n<code>{esc(example)}</code>\n\n"
+    if own:
+        text += f"<b>Your format:</b>\n<code>{esc(form)}</code>\n\n"
+    text += f"<b>Your tag, in front of every new name:</b> {f'<code>{esc(tag)}</code>' if tag else 'off'}"
+    tick = lambda on, label: f"✅ {label}" if on else label
+    return text, keyboard(
+        [(tick(form == NAME_FORMAT, "Spaces"), "name_spaces"), (tick(form == DOT_FORMAT, "Dots"), "name_dots"),
+         (tick(own, "My format"), "name_format")],
+        [("✏️ Change tag", "name_tag"), ("🗑 Remove tag", "name_untag")] if tag else [("🏷 Add a tag", "name_tag")],
+        [("🔙 Settings", "settings")],
+    )
+
+
 def caption_page(user_id):
     caption = _user(user_id).get("caption")
-    text = "<b>💬 Caption</b>\n\n" + (f"<code>{esc(caption)}</code>" if caption else "Not set: I use the file name.")
+    text = "<b>💬 Caption</b>\n\n" + (
+        f"<code>{esc(caption, 1100)}</code>\n\n<b>Example:</b>\n{esc(new_caption(caption, CAPTION_FIELDS), 1100)}" if caption
+        else "Not set: I use the file name.")
     return text, keyboard(
         [("✏️ Change", "caption_set"), ("🗑 Delete", "caption_delete")] if caption else [("✏️ Set caption", "caption_set")],
         [("🔙 Settings", "settings")],
@@ -98,7 +122,8 @@ def metadata_page(user_id):
     )
 
 
-PAGES = {"settings": settings_page, "thumbnail": thumbnail_page, "watermark": watermark_page, "caption": caption_page, "metadata": metadata_page}
+PAGES = {"settings": settings_page, "thumbnail": thumbnail_page, "watermark": watermark_page,
+         "filename": filename_page, "caption": caption_page, "metadata": metadata_page}
 
 
 # ------------------------------------------------------------------ commands and buttons
@@ -109,7 +134,7 @@ async def settings_cmd(bot, message):
     await message.reply(text, reply_markup=buttons, **STYLE)
 
 
-@Client.on_callback_query(filters.regex("^(settings|thumbnail|watermark|caption|metadata)$"))
+@Client.on_callback_query(filters.regex("^(settings|thumbnail|watermark|filename|caption|metadata)$"))
 async def open_page(bot, query):
     await query.answer()
     await show(query.message, *PAGES[query.data](query.from_user.id))
@@ -213,6 +238,56 @@ async def preview_watermark(bot, query):
                          caption="👁 Your watermark on a sample cover. The thumbnail is a small copy of it." if s["wm_cover"]
                          else "👁 Your watermark on a sample thumbnail. The cover stays without it.",
                          reply_markup=keyboard([("✖️ Close", "cancel")]))
+
+
+# ------------------------------------------------------------------ file name
+
+@Client.on_callback_query(filters.regex("^name_(spaces|dots|untag)$"))
+async def choose_name(bot, query):
+    user_id, choice = query.from_user.id, query.matches[0].group(1)
+    if choice == "untag":
+        setname(user_id, name_tag=None)
+    else:
+        setname(user_id, name_format=DOT_FORMAT if choice == "dots" else None)
+    await query.answer("Saved ✅")
+    await show(query.message, *filename_page(user_id))
+
+
+@Client.on_callback_query(filters.regex("^name_format$"))
+async def ask_format(bot, query):
+    await query.answer()
+
+    async def save(bot, message):
+        form = " ".join(message.text.split())
+        unknown = [word for word in re.findall(r"\{(.*?)\}", form) if word not in FIELDS]
+        if unknown or "{title}" not in form:
+            error = f"I don't know {esc(', '.join(f'{{{word}}}' for word in unknown))}." if unknown else "The format needs {title}."
+            return f"❌ {error}", keyboard([("🔁 Try Again", "name_format"), ("🔙 File name", "filename")])
+        setname(message.from_user.id, name_format=form)
+        text, buttons = filename_page(message.from_user.id)
+        return "✅ Saved\n\n" + text, buttons
+
+    await ask(query, "<b>📁 My format</b>\n\nSend me how the AI should write new names. It can use these words:\n\n"
+                     f"{field_list(FIELDS)}\n\nWhat is not known for a file is left out, together with its ( ) or [ ] and the text in them. "
+                     "The extension is added automatically.\n\n"
+                     "<b>Example:</b>\n<code>{title} ({year}) {se} [{quality} {languages}]</code>", save, "filename")
+
+
+@Client.on_callback_query(filters.regex("^name_tag$"))
+async def ask_tag(bot, query):
+    await query.answer()
+
+    async def save(bot, message):
+        tag = " ".join(re.sub(r'[<>:"/\\|?*]', " ", message.text).split())
+        if not tag or len(tag) > 40:
+            return ("❌ Send a tag of 1 to 40 characters, without &lt; &gt; : \" / \\ | ? *",
+                    keyboard([("🔁 Try Again", "name_tag"), ("🔙 File name", "filename")]))
+        setname(message.from_user.id, name_tag=tag)
+        text, buttons = filename_page(message.from_user.id)
+        return "✅ Saved\n\n" + text, buttons
+
+    await ask(query, "<b>🏷 Tag</b>\n\nSend me the text to put in front of every new file name.\n\n"
+                     "<b>Example:</b> <code>[TG @MyChannel]</code>", save, "filename")
 
 
 # ------------------------------------------------------------------ caption and metadata

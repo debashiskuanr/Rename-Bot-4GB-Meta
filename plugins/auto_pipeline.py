@@ -21,6 +21,7 @@ from helper.ask import AskCancelled, ask
 from helper.menus import STYLE, ask as ask_in_menu, keyboard, show
 from helper.name_cleaner import render_name
 from helper.progress import humanbytes
+from script import script
 
 ADMIN_ONLY = filters.private & filters.user(ADMINS)
 MEDIA = filters.video | filters.document | filters.audio
@@ -263,8 +264,7 @@ QUESTIONS = {
                  "Example: <code>{name} - @MyChannel</code>", [("Only the cleaned name", "default")]),
     "metadata": ("<b>🏷 Metadata</b>\n\nSend me the text to write into each file.",
                  [("Use my metadata", "default"), ("Only wipe the old", "off")]),
-    "caption": ("<b>💬 Caption</b>\n\nSend me the caption. These words are filled in for each file:\n"
-                "<code>{filename}</code>  <code>{filesize}</code>  <code>{duration}</code>", [("Use my caption", "default")]),
+    "caption": (script.CAPTION_TXT, [("Use my caption", "default")]),
     "name": ("<b>📝 Pipeline name</b>\n\nSend me a new name.", []),
 }
 
@@ -331,7 +331,7 @@ PIPESET_HELP = (
     "The extension is added automatically.\n  e.g. <code>/pipeset 1 template {name} - @MyChannel</code>\n"
     "<code>metadata</code> – text written into the file's metadata. <code>off</code> = only wipe old metadata, "
     "<code>default</code> = use your /metadata text\n"
-    "<code>caption</code> – caption template ({filename}, {filesize}, {duration}). <code>default</code> = use your /set_caption\n"
+    "<code>caption</code> – caption template, with the words from ⚙️ Settings → Caption. <code>default</code> = use your /set_caption\n"
     "<code>rename</code> – <code>clean</code> or <code>keep</code>\n"
     "<code>upload</code> – <code>auto</code>, <code>video</code> or <code>document</code>\n"
     "<code>name</code> – rename the pipeline itself"

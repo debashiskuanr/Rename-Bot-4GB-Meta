@@ -23,7 +23,7 @@ from helper.media_tools import clean_metadata, has_av, probe
 from helper.name_cleaner import render_name, safe_name, split_ext
 from helper.pictures import picture_settings, prepare_pictures
 from helper.progress import humanbytes
-from helper.set import escape_invalid_curly_brackets
+from helper.smart_name import file_details, new_caption
 
 log = logging.getLogger("auto")
 
@@ -345,9 +345,10 @@ async def _process(job, workdir):
     # 6. Caption
     template = pipe.get("caption_template") or owner_caption
     if template:
-        safe = escape_invalid_curly_brackets(template, ["filename", "filesize", "duration"])
-        caption = safe.format(filename=new_name, filesize=humanbytes(size),
-                              duration=timedelta(seconds=info["duration"]))
+        caption = new_caption(template, {
+            **file_details(new_name, sender_name, msg.caption, info),
+            "filename": new_name, "filesize": humanbytes(size),
+            "duration": str(timedelta(seconds=info["duration"])) if info["duration"] else ""})
     else:
         caption = f"**{new_name}**"
     caption = caption[:1024]

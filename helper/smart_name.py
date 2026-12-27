@@ -1,0 +1,433 @@
+# helper/smart_name.py
+"""Reads what a video is (title, year, episode, quality, languages ...) from its name, its caption and the file itself,
+and writes new file names and captions with it. The words and uploader tags come from 740,000 real file names."""
+import re
+import unicodedata
+
+from helper.media_tools import lang_name
+from helper.name_cleaner import clean_name, safe_name, split_ext
+
+NAME_FORMAT = ("{title} {year} {edition} {se} {pack} {episode_title} {quality} {video} {platform} {source} "
+               "{languages} {dub} {audio} {codec} {subs}")
+
+DOT_FORMAT = NAME_FORMAT.replace(" ", ".")
+
+# Everything a name format or a caption can use, with an example of each
+FIELDS = {
+    "title": "Dark", "year": "2017", "season": "02", "episode": "07", "se": "S02E07", "episode_title": "The White Devil",
+    "quality": "1080p", "platform": "NF", "source": "WEB-DL", "video": "10bit HDR", "codec": "H.265",
+    "languages": "Hindi + German", "dub": "Studio Dub", "audio": "DDP 5.1", "audio_type": "Dual Audio",
+    "subs": "ESub", "subtitles": "English", "edition": "Uncut", "pack": "Complete",
+}
+
+_LANGUAGES = {  # name: (whole words, short forms that only count after the title)
+    "Hindi": ("hindi", "hin|hind"), "English": ("english", "eng|englis|engl|englsih"), "Tamil": ("tamil", "tam"),
+    "Telugu": ("telugu", "tel"), "Malayalam": ("malayalam", "mal"), "Kannada": ("kannada", "kan"),
+    "Bengali": ("bengali|bangla", "ben"), "Marathi": ("marathi", "mar"), "Punjabi": ("punjabi", "pun"),
+    "Gujarati": ("gujarati|gujrati", "guj"), "Odia": ("odia|oriya", "ori"), "Urdu": ("urdu", "urd"),
+    "Bhojpuri": ("bhojpuri", "bho"), "Assamese": ("assamese", "asm"), "Nepali": ("nepali", "nep"),
+    "Korean": ("korean", "kor"), "Japanese": ("japanese", "jap|jpn"), "Chinese": ("chinese|mandarin", "chi|zho"),
+    "Spanish": ("spanish", "spa"), "French": ("french", "fre|fra"), "German": ("german", "ger|deu"),
+    "Italian": ("italian", "ita"), "Russian": ("russian", "rus"), "Arabic": ("arabic", "ara"),
+    "Portuguese": ("portuguese", "por"), "Turkish": ("turkish", "tur"), "Thai": ("thai", "tha"),
+    "Indonesian": ("indonesian", "ind"), "Danish": ("danish", "dan"), "Swedish": ("swedish", "swe"),
+    "Norwegian": ("norwegian", "nor"), "Dutch": ("dutch", "dut|nld"), "Polish": ("polish", "pol"),
+    "Vietnamese": ("vietnamese", "vie"), "Filipino": ("filipino|tagalog", "fil|tgl"), "Persian": ("persian|farsi", "per|fas"),
+    "Greek": ("greek", "gre|ell"), "Sinhala": ("sinhala", "sinh"), "Haryanvi": ("haryanvi", "bgc"),
+}
+_ANY_LANGUAGE, _ANY_SHORT = ("|".join(words[i] for words in _LANGUAGES.values()) for i in (0, 1))
+_COMMON = ("Hindi", "English", "Tamil", "Telugu", "Korean", "Japanese")
+_PLATFORMS = {
+    "NF": "nf|netflix", "AMZN": "amzn|amazon(?: prime)?", "DSNP": "dsnp|disney(?: ?plus)?", "JHS": "jhs|jio ?hotstar",
+    "HS": "hotstar", "ZEE5": "zee ?5", "SONYLIV": "sony ?liv|sliv", "JC": "jio ?cinema", "HOICHOI": "hoichoi",
+    "HULU": "hulu", "HMAX": "hmax", "ATVP": "atvp", "ALTT": "altt|alt ?balaji", "ULLU": "ullu", "SUNNXT": "sun ?nxt",
+}
+_BEFORE_WEB = "HS|JC|MAX|MX|AHA|VIKI|CR|PMTP|PCOK|KCW|CHTV|LGP|SONY|VOOT|ETV|STAN|iP|JIO"  # too short to trust elsewhere
+
+# (what it says, how to write it (None: work it out in _read), what it looks like). The first one that fits wins.
+_MANY = r"(?: ?(?:-|to|~) ?\d{1,4}| \d{2,3}(?= (?:\d{3,4}p|web|hdrip|bluray|hevc|hindi|tamil|org|combined|complete|dual|multi)))?"
+_RULES = [
+    ("size", "", r"\d+(?:\.\d+)? ?[mg]b"), ("size", "", r"\d+ ?kbps"),
+    ("se", None, r"s(?:eason)? ?\d{1,2} ?-? ?(?:episodes?|ep|e) ?\d{1,4}"
+                 r"(?: ?(?:-|to|~|&)? ?(?:episode|ep|e) ?\d{1,4})?" + _MANY),
+    ("se", None, r"\d{1,2}x\d{2,3}"),
+    ("se", None, r"s\d{1,2} ?-? ?(?!360|480|540|576|720)\d{2,3}" + _MANY),
+    ("season", None, r"s(?:eason)? ?\d{1,2}(?: ?(?:-|to) ?(?:s|season)? ?\d{1,2})?"),
+    ("episode", None, r"(?:(?:episodes?|epi?) ?|e)\d{1,4}(?: ?(?:-|to|~) ?(?:e|ep)? ?\d{1,4})?"),
+    ("year", None, r"(?:19[2-9]|20[0-4])\d"),
+    ("video", "DS4K", "ds4k"), ("quality", None, r"\d{3,4}p"), ("uhd", "2160p", "4k(?: ?uhd)?|uhd"),
+    ("source", "WEB-DL", r"(?:true )?web ?-? ?dl(?: ?rip)?"), ("source", "WEBRip", "web ?-? ?rip"), ("source", "WEB", "web"),
+    ("source", "PreDVD", "(?:hq )?pre ?-?dvd ?(?:rip)?"), ("source", "HDRip", "(?:hq )?hd ?-?rip"),
+    ("source", "BluRay REMUX", "(?:blu ?-?ray|bd) ?remux"), ("source", "BluRay", "blu ?-?ray"), ("source", "BDRip", "bd ?-?rip"),
+    ("source", "BRRip", "br ?-?rip"), ("source", "DVDRip", "dvd ?-?rip"), ("source", "DVDScr", "dvd ?-?scr"),
+    ("source", "HDTV", "hd ?-?tv(?: ?rip)?"), ("source", "TVRip", "tv ?-?rip"), ("source", "S-Print", "(?:hq )?s ?-?print"),
+    ("source", "HDTC", "(?:hq )?hd ?-?tc(?: ?rip)?"), ("source", "HDTS", "(?:hq )?hd ?-?ts(?: ?rip)?"),
+    ("source", "HDCAM", "hd ?-?cam(?: ?rip)?|cam ?-?rip"),
+    ("video", "10bit", "10 ?-?bits?"), ("video", "HDR10+", r"hdr ?10 ?(?:\+|plus)"), ("video", "HDR", "hdr(?: ?10)?"),
+    ("video", "DV", "dv|do ?vi|dolby vision"), ("video", "IMAX", "imax"), ("video", "60fps", "60 ?fps"),
+    ("codec", None, r"[hx]\.? ?26[45]"), ("codec", "HEVC", "hevc"), ("codec", "H.264", "avc"), ("codec", "AV1", "av1"),
+    ("audio", None, r"(?:ddpa?|dd\+|dd|e-?ac-?3|ac-?3|(?:he-?)?aac|dts(?:[ -]?hd)?(?: ?ma)?|truehd|flac|opus)"
+                    r"(?: ?[1-7](?:[ .][01])?)?(?: atmos)?"),
+    ("audio", None, "[268]ch"), ("channels", None, r"[257][ .][01]"),
+    ("subs", None, rf"(?:(?:{_ANY_LANGUAGE})[ -]?|(?:{_ANY_SHORT})[ -])(?:subs?|subtitles?|subbed)"),
+    ("subs", "ESub", "e ?-?subs?|esubt?|subs?|subtitles?|subbed"), ("subs", "MSub", "m(?:ulti)? ?-?subs?"),
+    ("dub", "Studio Dub", "studio ?-?dub(?:bed)?"), ("dub", "Fan Dub", "fan ?-?dub(?:bed)?"), ("dub", "HQ Dub", "hq ?-?dub(?:bed)?"),
+    ("dub", "Dubbed", "dub(?:bed)?"), ("audio_type", "Dual Audio", "dual(?: ?-?audio)?"),
+    ("audio_type", "Multi Audio", "multi(?: ?-?audio)?"),
+    ("edition", "Uncut", "uncut"), ("edition", "Unrated", "unrated"), ("edition", "Extended", "extended(?: cut| edition)?"),
+    ("edition", "Director's Cut", "directors?(?: s)?'?s? cut"), ("edition", "Remastered", "remastered"),
+    ("pack", "Combined", "combined"), ("pack", "Complete", "complete(?:d)?(?: season| series)?|full season|all episodes"),
+    *(("platform", name, f"(?:on )?(?:{words})") for name, words in _PLATFORMS.items()),
+    ("platform", None, rf"(?:{_BEFORE_WEB})(?= web)"),
+    *(("languages", name, words) for name, (words, _) in _LANGUAGES.items()),
+    *(("short", name, words) for name, (_, words) in _LANGUAGES.items()),
+    ("movie", "", r"full (?:hd )?movies?"),
+    ("junk", "", r"org(?:inal)?|original|audio|hq|hd|proper|movies?|web ?series|series|"
+                 r"south|hollywood|bollywood|new|esu?|msu?|x2?|[a-z]"),
+]
+_SCAN = re.compile("|".join(rf"(?P<r{i}>(?<![^\W_])(?:{p})(?![^\W_]))" for i, (_, _, p) in enumerate(_RULES)), re.I)
+# These can be a part of a title ("Hindi Medium", "Uncut Gems"); the others end it
+_WEAK = {"languages", "short", "edition", "pack", "dub", "audio_type", "platform", "junk", "movie", "subs", "channels"}
+_AUDIO = {"ddp": "DDP", "ddpa": "DDP", "dd+": "DDP", "eac3": "DDP", "dd": "DD", "ac3": "DD", "aac": "AAC", "heaac": "AAC",
+          "dts": "DTS", "dtshd": "DTS-HD", "dtsma": "DTS-HD MA", "dtshdma": "DTS-HD MA", "truehd": "TrueHD", "flac": "FLAC",
+          "opus": "Opus"}
+_CHANNELS = {"2ch": "2.0", "6ch": "5.1", "8ch": "7.1", 1: "1.0", 2: "2.0", 6: "5.1", 8: "7.1"}
+
+# Caption lines that are no name
+_NO_NAME = re.compile(r"^\W*(?:file\s*)?(?:size\W*\d|type\W|media\W|join\b|duration\b)", re.I)
+# Uploader tags that stand in front of titles, and release groups that can stand after the episode number
+_TAGS = re.compile(
+    r"^(?:(?:tg|telegram|join|www)\s+)*(?:(?:jesseverse|theprofffesorr|clipmatemovies|goblininhindi|dramaost|ottxstream|filimo85|"
+    r"rickychannel|rarefilms|unratedhd|animeindexofficial|theanimeindex|themoviesboss|mcarchives|dvdwoall|dvdwo|filmserial\w*|"
+    r"movieworld\w+|desimovies|moviezday|niloofarss902|moviezzclub|dramatichub|moviesclubxyz\d*|highway100bittu|hevchubx|"
+    r"mwklinks|desihdflix|mcparadiso|moviesflicker|cinemacompany\d*|tamilrockers|tbpindex|marathihdcinema|mkvcinemas|"
+    r"toonworld4all|(?:x265 )?e4e|filmfeve|1xbet|cinevood|bollyflix|hdhub4u|vegamovies|tamilblasters|movie bazar|cinemaa boxoffice|"
+    r"tamil linkzz|mm linkz|i m d b|f khj|c v|dk drama|movies zone media|movies hub alpha|file movies uploaded|"
+    r"netflix villa original|movies4u vip|hbmoviesfun|bullmoviee|korean series|serial ?korean|fbm|wmr|cvm|cc|mm)(?:\s+|(?=[A-Z0-9])(?<=\w{8})))+", re.I)
+_GROUPS = re.compile(
+    r"^(?:by .*|new episode|intermedia|telly|psa|pahe|archie|primefix|extraflix|persub|imediashare|galaxytv|"
+    r"galaxyrg|moviehunt|rarbg|vista|avk|seriesland4u|filmterminal|lubokvideo|skymovieshd|moviesmod|moviesverse|mkvcage|ganool|yts|tvseriesx|\d+)\b.*$", re.I)
+_SMALL_CAPS = str.maketrans("ᴀʙᴄᴅᴇꜰғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡʏᴢ×", "abcdeffghijklmnopqrstuvwyzx")
+_LABEL = re.compile(r"^\W*(?:(?:file|movie|series)\s*)?(?:name|title|movie|series|file)\W*[:➠➤»=~∆-]+\W*", re.I)
+_MORE = re.compile(  # "🔊 Audio : Hindi, English" in a caption
+    r"^\W*(audio|languages?|lang|subtitles?|subs?|quality|season|episodes?|year|released?)\W*[:➠➤»=~-]+\s*(.+)", re.I)
+
+
+def _plain(text):
+    """Styled letters as normal ones: "𝗡𝗲𝘄 Nᴀᴍᴇ" -> "New Name"."""
+    return unicodedata.normalize("NFKC", text or "").translate(_SMALL_CAPS)
+
+
+def _squash(text):
+    return re.sub(r"[\W_]+", "", text.lower())
+
+
+def _read(text):
+    """The details written in one name. Lists for the ones that can be there more than once."""
+    found = {"languages": [], "video": [], "subtitles": [], "groups": 0, "tagged": bool(_TAGS.match(text))}
+    text = re.sub(r"\b(s\d\de\d\d|(?:19|20)\d\d)(?=\d{3,4}p\b)", r"\1 ", text, flags=re.I)  # "2015720p"
+    text = re.sub(r"^(?:tg|telegram)\s+(?=\S+ \S)", "", _TAGS.sub("", text), flags=re.I)
+    text = re.sub(r"^0\d{3} (\d{3,4}p) (.+)", r"\2 \1", text)  # "0901 480p Mumbaikar": the date in front
+    text = re.sub(r"\s+", " ", re.sub(r"[\[\](){}【】|,;~\"“”]+|\s[-+:]+(?=\s)|\s\+", " ", text)).strip(" -:")
+    marks = [(m, *_RULES[int(m.lastgroup[1:])][:2]) for m in _SCAN.finditer(text)]
+
+    def gap(n):  # the words between two marks
+        return text[marks[n - 1][0].end() if n else 0:marks[n][0].start() if n < len(marks) else len(text)].strip(" -:&'")
+
+    def in_title(n):  # a year that belongs to the title: "1917 2019", "Scam 1992 The Harshad Mehta Story S01E01"
+        if n + 1 < len(marks) and marks[n + 1][1] == "year" and not gap(n + 1):
+            return True
+        following = next((what for _, what, _ in marks[n + 1:] if what not in _WEAK), "")
+        return marks[n][0].start() == 0 or (bool(gap(n + 1)) and following in ("year", "se", "season", "episode"))
+
+    def sure(n):  # "Hin", "Kor" next to another detail; "Dan", "Ben" only next to a language or the sound: they are names too
+        near = [marks[k][1] for k, words in ((n - 1, gap(n)), (n + 1, gap(n + 1))) if not words and 0 <= k < len(marks)]
+        wanted = ({"languages", "short", "audio", "channels", "audio_type", "dub", "subs"} if marks[n][2] not in _COMMON
+                  else {what for _, what, _ in marks} - {"se", "episode", "season", "junk"})
+        return any(what in wanted for what in near)
+
+    # the title: everything before the first mark that ends it, without the weak words at its end
+    end = next((n for n, (m, what, _) in enumerate(marks) if what not in _WEAK and m.start() > 0
+                and not (what == "year" and in_title(n))), len(marks))
+    first = end
+    while first and marks[first - 1][0].start() > 0 and not gap(first):
+        what, before = marks[first - 1][1], text[:marks[first - 1][0].start()].strip()
+        sound = what == "channels" and first > 1 and marks[first - 2][1] == "languages" and not gap(first - 1)  # "Hindi 5 1"
+        if not sound and what not in _WEAK - {"junk", "short", "platform", "channels"}:
+            break
+        if re.search(r"\b(?:the|an?|no|in|of|and|my)$", before, re.I):  # "The English 2022"
+            break
+        first -= 1
+    title = text[:marks[first][0].start() if first < len(marks) else len(text)].strip(" -:&'")
+    if not title or marks and marks[0][0].start() == 0 and marks[0][1] in ("se", "episode", "season"):
+        first = 0  # "E06 Start Up 2020 540p": the title comes after the episode
+        title = next((gap(n) for n in range(1, len(marks) + 1) if gap(n)), "")
+    found["title"] = title.title() if title.islower() and marks else title
+
+    for n, (m, what, value) in list(enumerate(marks))[first:]:
+        numbers = re.findall(r"\d+", m[0])
+        if what == "se":
+            found.setdefault("season", numbers[0])
+            found.setdefault("episode", _range(numbers[1:3]))
+        elif what == "season":
+            found.setdefault("season", numbers[0])
+            found.setdefault("seasons", numbers)
+        elif what == "episode":
+            found.setdefault("episode", _range(numbers[:2]))
+        elif what in ("languages", "short"):
+            if value not in found["languages"] and (what == "languages" or sure(n)):
+                found["languages"].append(value)
+        elif what == "video":
+            if value not in found["video"]:
+                found["video"].append(value)
+        elif what == "subs" and value is None:  # "English Subs", but "Hindi ESub" is Hindi sound with English subtitles
+            language = next(k for k, (words, short) in _LANGUAGES.items() if re.match(rf"{words}|(?:{short})[ -]", m[0], re.I))
+            found["subtitles"].append(language)
+            found.setdefault("subs", _subs([language]))
+        elif what in ("audio", "channels"):
+            _add_audio(found, m[0].lower())
+        elif what == "codec" and value is None:
+            found["codec"] = f"{'x' if m[0][0] in 'xX' else 'H.'}26{m[0][-1]}"  # better than a bare "HEVC"
+        elif what == "quality" and value is None:
+            found.setdefault("quality", m[0].lower())
+        elif what == "platform" and value is None:
+            found.setdefault("platform", m[0].upper())
+        elif what == "year":
+            found.setdefault("year", m[0])
+        elif what not in ("size", "junk", "movie"):
+            found.setdefault(what, value)
+        found["groups"] += what not in ("junk", "movie", "short")
+        if what in ("se", "episode") and "episode_title" not in found:
+            end = next((k for k in range(n + 1, len(marks)) if marks[k][1] != "junk"), len(marks))
+            while end > n + 1 and not gap(end):
+                end -= 1
+            name = text[m.end():marks[end][0].start() if end < len(marks) else len(text)].strip(" -:&'")
+            if name != title and re.search(r"[^\W\d_]{2}", name) and not _GROUPS.match(name) and len(name.split()) <= 12:
+                found["episode_title"] = name
+    if "uhd" in found:  # "UHD BluRay 1080p" is 1080p
+        found.setdefault("quality", found["uhd"])
+    return found
+
+
+def _subs(languages):
+    return "MSub" if len(languages) > 1 else "ESub" if languages in ([], ["English"]) else f"{languages[0]} Sub"
+
+
+def _range(numbers):
+    """["1", "3"] for episodes 1 to 3, but one number for "S01E01 Episode 1"."""
+    return numbers if len(numbers) > 1 and int(numbers[1]) > int(numbers[0]) else numbers[:1]
+
+
+def _add_audio(found, text):
+    """"ddp5 1 atmos" -> DDP 5.1 Atmos. The first codec and the first channels are kept."""
+    codec = re.match(r"[a-z][a-z+\- ]*(?:3|hd)?(?: ?ma)?", text)
+    codec = _AUDIO.get(re.sub(r"[ -]", "", codec[0].replace("atmos", "")).strip()) if codec and "ch" not in text else None
+    channels = re.search(r"([1-7])[ .]([01])", text)
+    found.setdefault("codecs", codec) if codec else None
+    if channels or text in _CHANNELS:
+        found.setdefault("channels", f"{channels[1]}.{channels[2]}" if channels else _CHANNELS[text])
+    if "atmos" in text or text.startswith("ddpa"):
+        found["atmos"] = "Atmos"
+
+
+def _from_caption(caption, name):
+    """(the details in the caption's line that names this file, the details in lines like "Audio : Hindi")."""
+    best, best_score, more = {}, 0, {}
+    words = set(re.findall(r"[^\W_]+", name["title"].lower())) - {"the", "a", "of"}
+    for line in re.split(r"[\n|]+|[❤️🍿]+", _plain(caption)):
+        labelled = _MORE.match(line)
+        if labelled:
+            what, value = labelled[1].lower(), _read("x " + clean_name(labelled[2] + " ")[0])
+            if what.startswith("sub"):
+                more["subtitles"] = value["languages"] or value["subtitles"]
+            elif what.startswith(("aud", "lang")):
+                more["languages"] = value["languages"]
+            elif what.startswith(("sea", "epi")) and re.match(r"\d{1,4}(?!\d|p)", labelled[2].strip()):
+                number = re.match(r"\d+", labelled[2].strip())[0]
+                more["season" if what[0] == "s" else "episode"] = number if what[0] == "s" else [number]
+            elif what[0] in "qyr":
+                more.update({k: value[k] for k in ("quality", "source", "year") if value.get(k)})
+            continue
+        if _NO_NAME.match(line):
+            continue
+        line, named = _LABEL.subn("", re.sub(r"^[^\w\[({]+", "", line))
+        line = re.split(r"(?<=[. ](?:mkv|mp4|avi))\b", line, flags=re.I)[0]  # words after the file name don't belong to it
+        line = re.sub(r"[. ](mkv|mp4|avi)$", r".\1", line, flags=re.I)
+        details = _read(clean_name(line)[0]) if re.search(r"[^\W\d_]{2}", line) else None
+        if not details or not details["title"]:
+            continue
+        own = set(re.findall(r"[^\W_]+", details["title"].lower()))
+        same = len(words & own) / len(words) if words else 0
+        end, whole = _squash(details["title"]), _squash(name["title"])
+        same = max(same, whole.endswith(end) and len(end) > max(3, len(whole) * 0.3))  # without the uploader's tag
+        score = same * 10 + details["groups"]
+        if (same >= 0.5 or not words or (name["groups"] == 0 and (named or details["groups"] >= 2))) and score > best_score:
+            best, best_score = details, score
+    return best, more
+
+
+def _title(name, caption):
+    """The better one of the two titles: without an uploader's tag, and not cut off."""
+    a, b = name["title"], caption.get("title", "")
+    if not b or (name["groups"] and not caption["groups"]):
+        return a
+    if not a or not name["groups"]:
+        return b
+    short, long = sorted((a, b), key=lambda t: len(_squash(t)))
+    if _squash(long).endswith(_squash(short)) and not name["tagged"]:
+        # "Jesseverse Persuasion" and "Persuasion", but "The Boys" and "Boys"
+        front = long[:len(long) - len(short)].strip().lower()
+        return long if front in ("the", "a", "an") or short[:1].islower() or (long is a and len(front.split()) > 2) else short
+    return a
+
+
+def read_details(file_name, caption="", info=None, heard=None):
+    """What a file is, as text for each of FIELDS ("" when it is not known).
+    info: probe() of the file. heard: the languages the AI heard, one for each audio track (None: not understood)."""
+    name = _read(clean_name(_plain(file_name))[0] if file_name else "")
+    front = _plain(file_name).split("|")[0]
+    if front != _plain(file_name) and _TAGS.sub("", front + " ").strip():  # "Tezaab Full Movie | Anil Kapoor | Hindi"
+        name.update({key: value for key, value in _read(clean_name(front)[0]).items() if value})
+    line, more = _from_caption(caption or "", name)
+    first = lambda *keys: next((source[key] for key in keys for source in (name, line, more) if source.get(key)), None)
+    longest = lambda key: max((source.get(key) or [] for source in (name, line, more)), key=len)
+
+    d = dict.fromkeys(FIELDS, "")
+    d["title"] = _title(name, line)
+    for key in ("year", "episode_title", "quality", "platform", "source", "codec", "audio_type", "subs", "edition", "pack", "dub"):
+        d[key] = first(key) or ""
+    if line.get("episode_title") and _squash(line["episode_title"]).startswith(_squash(d["episode_title"])):
+        d["episode_title"] = line["episode_title"]  # the name was cut off there
+    if d["source"] == "WEB" and str(line.get("source", "")).startswith("WEB"):
+        d["source"] = line["source"]
+    d["video"] = " ".join(longest("video"))
+    season, episode, seasons = first("season"), first("episode"), first("seasons") or []
+    d["season"] = season.zfill(2) if season else ""
+    d["episode"] = "-".join(e.zfill(2) for e in episode) if episode else ""
+    d["se"] = (f"S{d['season']}" if season else "") + ("E" + d["episode"].replace("-", "-E") if episode else "")
+    if len(seasons) > 1 and not episode:
+        d["season"] = "-".join(s.zfill(2) for s in seasons)
+        d["se"] = "S" + d["season"].replace("-", "-S")
+    languages, subtitles = longest("languages"), longest("subtitles")
+    codec, channels = first("codecs"), first("channels")
+
+    if info and info["streams"]:
+        tracks = [s for s in info["streams"] if s["type"] == "audio"]
+        languages = audio_languages(tracks, languages, heard)
+        in_file = list(dict.fromkeys(n for s in info["streams"] if s["type"] == "subtitle" and (n := _language(s["language"]))))
+        subtitles = in_file or subtitles
+        if any(s["type"] == "subtitle" for s in info["streams"]):
+            d["subs"] = d["subs"] or _subs(in_file)
+        d["quality"] = d["quality"] or _quality(info["width"], info["height"])
+        video = next((s["codec"] for s in info["streams"] if s["type"] == "video"), "")
+        d["codec"] = d["codec"] or {"hevc": "H.265", "h264": "H.264", "av1": "AV1", "vp9": "VP9"}.get(video, "")
+        if tracks:
+            codec = codec or _AUDIO.get(tracks[0]["codec"] or "", "")
+            channels = channels or _CHANNELS.get(tracks[0]["channels"], "")
+            d["audio_type"] = {1: "", 2: "Dual Audio"}.get(len(tracks), "Multi Audio")
+    d["audio"] = " ".join(p for p in (codec, channels, name.get("atmos") or line.get("atmos")) if p)
+    d["languages"], d["subtitles"] = " + ".join(languages), ", ".join(subtitles)
+    d["audio_type"] = d["audio_type"] or {0: "", 1: "", 2: "Dual Audio"}.get(len(languages), "Multi Audio")
+    return d
+
+
+def audio_languages(tracks, named, heard=None):
+    """The languages of a file: what the AI heard, else what the tracks say, else the ones in its name."""
+    said = [_language(t["language"]) for t in tracks]
+    if heard:
+        said = [h or s for h, s in zip(heard, said)]
+    known = list(dict.fromkeys(s for s in said if s))
+    if None not in said and (set(named) <= set(known) or heard and all(heard)):
+        return known
+    # a track without a language, or the name says something else
+    return list(dict.fromkeys(named + known)) if len(named) < len(tracks) else named
+
+
+def file_details(file_name, old_name, caption, info):
+    """The details for a caption. The new name counts first, then the old name and the old caption."""
+    details = read_details(file_name, f"{old_name or ''}\n{caption or ''}", info)
+    return {**details, "title": _read(clean_name(file_name)[0])["title"]}
+
+
+def must_listen(details, info):
+    """True when neither the tracks nor the name can tell the languages, so the AI has to listen to the file."""
+    tracks = [s for s in info["streams"] if s["type"] == "audio"]
+    said = {_language(t["language"]) for t in tracks}
+    named = {n for n in details["languages"].split(" + ") if n}
+    return bool(tracks) and (None in said and len(named) < len(tracks) or not named <= said and None not in said)
+
+
+def _language(code):
+    """The name of a track's language: "hin" -> "Hindi"."""
+    return next((name for name, (_, short) in _LANGUAGES.items() if (code or "").lower() in short.split("|")), lang_name(code))
+
+
+def _quality(width, height):
+    """1920x800 is 1080p too: wide films have fewer lines."""
+    lines = max(height or 0, (width or 0) * 9 / 16)
+    return next((f"{q}p" for q in (2160, 1440, 1080, 720, 576, 480, 360, 240) if lines >= q * 0.93), "")
+
+
+# ------------------------------------------------------------------ writing names and captions
+
+_VARIABLE = re.compile(r"\{(\w+)\}")
+CAPTION_FIELDS = {"filename": "Dark S02E07 1080p.mkv", "filesize": "1.2 GB", "duration": "0:52:10", **FIELDS}
+
+
+def field_list(fields):
+    """The words a user can write, each with its example, for a Telegram message in HTML."""
+    return "\n".join(f"<code>{{{name}}}</code> {example}" for name, example in fields.items())
+
+
+def new_name(template, details, ext):
+    """A file name from a format like "{title} {se} [{quality}]". What is not known leaves no gap or empty brackets.
+    A format without spaces is written without them: "{title}.{se}" -> "The.Boys.S01E02"."""
+    if not details["languages"] and "{audio_type}" not in template:
+        details = {**details, "languages": details["audio_type"]}  # better than nothing: "Dual Audio"
+    template = template.replace("S{season}E{episode}", "{se}")
+    glue = "" if " " in template.strip() else "." if "." in template else "_" if "_" in template else ""
+    # "(Season {season})" goes with its text when nothing in it is known
+    text = re.sub(r"[\[(][^\[\]()]*[\])]",
+                  lambda m: m[0] if any(details.get(w, "?") for w in _VARIABLE.findall(m[0]) or "?") else " ", template)
+    text = _VARIABLE.sub(lambda m: details.get(m[1], m[0]), text)
+    text = re.sub(r"[\[({][\s._+-]*[\])}]", " ", re.sub(r'[<>:"/\\|?*]', " ", safe_name(text)))
+    text = re.sub(r"([\[(])\s+|\s+([\])])", r"\1\2", re.sub(r"\s+", " ", text))
+    text = re.sub(r"(?: - )(?:- )+", " - ", text).strip(" -_.")
+    if glue:
+        text = re.sub(r"\s*\+\s*", "+", text.replace(details["audio"], re.sub(r" (?=\d\.\d)", "", details["audio"])))  # DDP5.1
+        text = re.sub(rf"{re.escape(glue)}{{2,}}", glue, text.replace(" ", glue)).strip(" -_.")
+    return _fit(text, ext)
+
+
+def _fit(base, ext):
+    """Not longer than a disk allows (255 bytes; one Hindi letter takes 3)."""
+    return (base.encode()[:230].decode(errors="ignore").rstrip(" -_.") or "file") + ext
+
+
+def add_tag(file_name, tag):
+    """The user's own tag in front of a name, written the way the name is: "[TG @Me] Dark S02E07", "[TG @Me].Dark.S02E07"."""
+    if not tag or file_name.startswith(tag):
+        return file_name
+    base, ext = split_ext(file_name)
+    return _fit(tag + ("." if "." in base and " " not in base else " ") + base, ext)
+
+
+def new_caption(template, values):
+    """The user's caption. A part in [ ] is left out, with its text, when a word in it is not known: "[🎬 Season {season}]".
+    [[ ]] does the same and shows real brackets: "[[{quality}]]" -> "[1080p]".
+    [ ] without such a word is normal text, and so is a link: [text](address)."""
+    def part(m, real=False):
+        words = [w for w in _VARIABLE.findall(m[1]) if w in values]
+        if not all(values[w] for w in words):
+            return "\2"
+        return f"\0{m[1]}\1" if real or not words else m[1]  # \0 and \1: brackets to show, put back below
+
+    text, before = re.sub(r"\[\[([^\[\]]*)\]\](?!\()", lambda m: part(m, real=True), template), None
+    while text != before:  # from the inside out: "[Season {season}[ Episode {episode}]]"
+        before, text = text, re.sub(r"\[([^\[\]]*)\](?!\()", part, text)
+    lines = [re.sub(" *\2[ \2]*", " ", line).strip() if "\2" in line else line for line in text.split("\n")
+             if "\2" not in line or line.strip(" \2")]
+    text = "\n".join(lines).replace("\0", "[").replace("\1", "]")
+    if "\2" in before:  # something was left out: no double gaps
+        text = re.sub(r"\n{3,}", "\n\n", text).strip()
+    return _VARIABLE.sub(lambda m: str(values.get(m[1], m[0])), text)[:1024]  # Telegram's limit

@@ -18,6 +18,13 @@ LANG_NAMES = {
     "ger": "German", "deu": "German", "de": "German", "ita": "Italian", "it": "Italian", "rus": "Russian",
     "ru": "Russian", "ara": "Arabic", "ar": "Arabic", "por": "Portuguese", "pt": "Portuguese",
     "tur": "Turkish", "tr": "Turkish", "ind": "Indonesian", "id": "Indonesian", "tha": "Thai", "th": "Thai",
+    "dan": "Danish", "da": "Danish", "swe": "Swedish", "sv": "Swedish", "nor": "Norwegian", "nob": "Norwegian", "no": "Norwegian",
+    "dut": "Dutch", "nld": "Dutch", "nl": "Dutch", "pol": "Polish", "pl": "Polish", "vie": "Vietnamese", "vi": "Vietnamese",
+    "fil": "Filipino", "tl": "Filipino", "per": "Persian", "fas": "Persian", "fa": "Persian", "gre": "Greek", "ell": "Greek",
+    "el": "Greek", "nep": "Nepali", "ne": "Nepali", "asm": "Assamese", "as": "Assamese", "sin": "Sinhala", "si": "Sinhala",
+    "bho": "Bhojpuri", "may": "Malay", "msa": "Malay", "ms": "Malay", "ukr": "Ukrainian", "uk": "Ukrainian",
+    "heb": "Hebrew", "he": "Hebrew", "fin": "Finnish", "fi": "Finnish", "hun": "Hungarian", "hu": "Hungarian",
+    "cze": "Czech", "ces": "Czech", "cs": "Czech", "rum": "Romanian", "ron": "Romanian", "ro": "Romanian",
 }
 
 MP4_LIKE = {".mp4", ".m4v", ".mov"}
