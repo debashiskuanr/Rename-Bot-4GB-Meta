@@ -573,7 +573,7 @@ async def _process(job, workdir):
     info = await probe(path)
     out_dir = os.path.join(workdir, "out")
     os.makedirs(out_dir, exist_ok=True)
-    final_path = os.path.join(out_dir, new_filename)
+    final_path = os.path.join(out_dir, new_filename.replace(":", ""))  # Windows can't save a name with ":"
     warning = None
     if has_av(info) and await clean_metadata(path, final_path, tag_text, info):
         os.remove(path)  # free the space early

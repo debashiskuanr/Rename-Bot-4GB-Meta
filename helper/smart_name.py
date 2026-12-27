@@ -414,7 +414,7 @@ def add_tag(file_name, tag):
 
 def clean_tag(text):
     """A user's tag as it can stand in a file name. Empty when there is none or it is too long."""
-    tag = " ".join(re.sub(r'[<>:"/\\|?*]', " ", text).split())
+    tag = " ".join(re.sub(r'[<>"/\\|?*]', " ", text).split())
     return tag if len(tag) <= 40 else ""
 
 

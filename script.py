@@ -46,7 +46,7 @@ Send me the text to put in front of every new file name.
 
 <b>Example:</b> <code>[TG @MyChannel]</code>"""
 
-    TAG_ERROR = "❌ Send a tag of 1 to 40 characters, without &lt; &gt; : \" / \\ | ? *"
+    TAG_ERROR = "❌ Send a tag of 1 to 40 characters, without &lt; &gt; \" / \\ | ? *"
 
     ABOUT_TXT = """<b>🤖 My Name :</b> {}
 <b>📝 Language :</b> <a href='https://python.org'>Python 3</a>

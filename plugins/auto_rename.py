@@ -333,7 +333,7 @@ async def _typed(p, key, message):
         return {"rename_template": text}
     if key == "tag":
         if not clean_tag(text):
-            raise ValueError("Send a tag of 1 to 40 characters, without < > : \" / \\ | ? *")
+            raise ValueError("Send a tag of 1 to 40 characters, without < > \" / \\ | ? *")
         return {"name_tag": clean_tag(text)}
     if key == "caption":
         return {"caption_template": message.text[:1024]}

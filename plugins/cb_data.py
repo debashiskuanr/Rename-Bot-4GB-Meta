@@ -85,7 +85,7 @@ async def _fetch(bot, ms, file, new_filename, workdir):
         new_filename = await ai_rename_file(path, file.file_name or "", ms.reply_to_message.caption, user.get("name_format") or NAME_FORMAT)
     new_filename = add_tag(new_filename, user.get("name_tag"))
 
-    final_path = f"{workdir}/{new_filename}"
+    final_path = f"{workdir}/{new_filename.replace(':', '')}"  # Windows can't save a name with ":"
     _, _, use_metadata, metadata = find(ms.chat.id)
     if use_metadata and await add_metadata(path, final_path, metadata, ms):
         return final_path, new_filename
