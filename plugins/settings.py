@@ -90,7 +90,7 @@ def watermark_page(user_id):
         [("✏️ Change text", "wm_text"), ("👁 Preview", "wm_preview")],
         places[:3], places[3:6], places[6:],
         [(f"Size: {s['wm_size']}", "wm_next:size"), (f"Color: {s['wm_color']}", "wm_next:color")],
-        [(f"Strength: {s['wm_strength']}", "wm_next:strength")],
+        [(f"Opacity: {WM_STRENGTHS[s['wm_strength']]:.0%}", "wm_next:strength")],
         [_switch("🖼 Also on my photo", s["wm_photo"], "wmphoto")],
         [("🔙 Thumbnail", "thumbnail")],
     )
@@ -191,7 +191,7 @@ async def place_watermark(bot, query):
 
 @Client.on_callback_query(filters.regex("^wm_next:(size|color|strength)$"))
 async def next_choice(bot, query):
-    """Size, colour and strength: each press goes to the next choice."""
+    """Size, colour and opacity (strength): each press goes to the next choice."""
     user_id, setting = query.from_user.id, "wm_" + query.matches[0].group(1)
     choices = list({"wm_size": WM_SIZES, "wm_color": WM_COLORS, "wm_strength": WM_STRENGTHS}[setting])
     now = choices.index(picture_settings(_user(user_id))[setting])
