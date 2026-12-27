@@ -1,7 +1,7 @@
 from pyrogram import Client, filters, raw, types
 from pyrogram.enums import ButtonStyle, ParseMode
 from pyrogram.file_id import FileId, FileUniqueType, b64_encode, rle_encode
-import logging, os, json, math, struct
+import logging, json, math, struct
 from datetime import datetime
 from enum import Enum
 from html import escape
@@ -49,18 +49,18 @@ async def download_thumb(client, message):
 
         ms = await message.answer("⏳ Downloading thumbnail...")
 
-        thumb_path = None
+        # kept in memory: with a file, two requests at the same time would overwrite each other's picture
+        thumb = None
         if replied.photo:
-            thumb_path = await client.download_media(replied.photo.file_id, file_name="thumb.jpg")
+            thumb = await client.download_media(replied.photo.file_id, file_name="thumb.jpg", in_memory=True)
         elif replied.video and replied.video.thumbs:
-            thumb_path = await client.download_media(replied.video.thumbs[0].file_id, file_name="thumb.jpg")
+            thumb = await client.download_media(replied.video.thumbs[0].file_id, file_name="thumb.jpg", in_memory=True)
         elif replied.document and replied.document.thumbs:
-            thumb_path = await client.download_media(replied.document.thumbs[0].file_id, file_name="thumb.jpg")
+            thumb = await client.download_media(replied.document.thumbs[0].file_id, file_name="thumb.jpg", in_memory=True)
 
-        if thumb_path:
+        if thumb:
             await ms.edit("📤 Uploading thumbnail...")
-            await message.answer_photo(thumb_path, caption="🖼 Here is the thumbnail")
-            os.remove(thumb_path)
+            await message.answer_photo(thumb, caption="🖼 Here is the thumbnail")
             await ms.delete()
         else:
             await ms.edit("⚠️ No thumbnail available for this media.")
@@ -81,10 +81,9 @@ async def download_cover(client, message):
             return await message.answer("⚠️ No cover available for this media.")
 
         ms = await message.answer("⏳ Downloading Cover...")
-        cover_path = await client.download_media(replied.video.video_cover.file_id, file_name="thumb.jpg")
+        cover = await client.download_media(replied.video.video_cover.file_id, file_name="thumb.jpg", in_memory=True)
         await ms.edit("📤 Uploading Cover...")
-        await message.answer_photo(cover_path, caption="🖼 Here is the Cover")
-        os.remove(cover_path)
+        await message.answer_photo(cover, caption="🖼 Here is the Cover")
         await ms.delete()
     except Exception as e:
         logging.exception("Sending a cover failed")
