@@ -43,7 +43,7 @@ def plan_page(person):
         text = f"<b>User ID :</b> <code>{person.id}</code> \n<b>Name :</b> {person.mention} \n\n<b>🏷 Plan :</b> {user} \n\n✓ High Priority \n✓ Upload 4GB Files \n✓ Daily Upload : {humanbytes(limit)} \n✓ Today Used : {humanbytes(used)} \n✓ Remain : {humanbytes(remain)} \n✓ Timeout : 0 Second \n✓ Parallel process : Unlimited \n✓ Time Gap : Yes \n\n<b>Your Plan Ends On :</b> {normal_date}"
 
     return text, keyboard(
-        [("💳 Upgrade", "upgrade")] if user == "Free" else [],
+        [] if ends and check_expi(ends) else [("💳 Upgrade", "upgrade")],
         [("🔙 Settings", "settings"), ("✖️ Close", "cancel")],
     )
 

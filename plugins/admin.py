@@ -3,7 +3,7 @@ from pyrogram.types import (InlineKeyboardButton, InlineKeyboardMarkup)
 from config import *
 from pyrogram import Client, filters
 from helper.date import add_date
-from helper.database import uploadlimit, usertype, addpre, find_one
+from helper.database import uploadlimit, usertype, used_limit, addpre, addpredata, find_one
 from helper.menus import STYLE, ask, esc, keyboard, show
 from helper.progress import humanbytes
 
@@ -152,7 +152,12 @@ async def set_plan(bot, query):
     limit, name, done, note = PLANS[plan]
     uploadlimit(user_id, limit)
     usertype(user_id, name)
-    addpre(user_id)
+    if plan.startswith("vip"):
+        addpre(user_id)
+    else:
+        addpredata(user_id)  # not a paid plan
+    if plan == "dft":
+        used_limit(user_id, 0)
     await show(query.message, done, keyboard([("🔙 Back", f"user:{user_id}")]))
     await bot.send_message(user_id, "Hey Dear \n\n" + note)
 

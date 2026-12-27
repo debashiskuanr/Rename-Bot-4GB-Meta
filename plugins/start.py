@@ -131,14 +131,14 @@ async def process_user_upload(client, message):
     used_date = user_deta["date"]
     buy_date = user_deta["prexdate"]
     daily = user_deta["daily"]
-    user_type = user_deta["usertype"]
+    paid = buy_date and check_expi(buy_date)
 
     c_time = time.time()
 
-    if user_type == "Free":
-        LIMIT = 120
-    else:
+    if paid:
         LIMIT = 10
+    else:
+        LIMIT = 120
 
     then = used_date + LIMIT
     left = round(then - c_time)
