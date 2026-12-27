@@ -2,7 +2,8 @@
 import json
 from pyrogram import Client, filters
 from helper.database import find, delthumb, addthumb
-from helper.menus import keyboard
+from helper.menus import STYLE
+from plugins.settings import thumbnail_page
 
 @Client.on_message(filters.private & filters.command(['viewthumb']))
 async def viewthumb(client, message):
@@ -22,7 +23,7 @@ async def removethumb(client, message):
 async def addthumbs(client, message):
     file_id = str(message.photo.file_id)
     addthumb(message.chat.id, file_id)
-    await message.answer("Thumbnail Saved Successfully ✅\n\nI use it for every file now.", reply_markup=keyboard(
-        [("🎬 Use each file's own picture", "pic_file")], [("⚙️ Settings", "settings")]))
+    text, buttons = thumbnail_page(message.chat.id)
+    await message.answer("Thumbnail Saved Successfully ✅\n\n" + text, reply_markup=buttons, **STYLE)
 
 

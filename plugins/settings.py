@@ -1,5 +1,5 @@
 # plugins/settings.py
-"""Settings with buttons: thumbnail, cover, watermark, caption and metadata.
+"""Settings with buttons: thumbnail, watermark, caption and metadata.
 Also passes on the answers to menu questions."""
 import asyncio
 
@@ -9,7 +9,7 @@ from helper.ask import cancel_ask
 from helper.database import addcaption, delcaption, delthumb, find_one, insert, setmeta, setmetacode, setpicture
 from helper.menus import STYLE, ask, esc, keyboard, show, waiting
 from helper.pictures import (WM_COLORS, WM_MAX_LENGTH, WM_MAX_LINES, WM_PLACES, WM_SIZES, WM_STRENGTHS,
-                             picture_order, picture_settings, sample_picture, undrawable)
+                             picture_settings, sample_picture, undrawable)
 from script import script
 
 
@@ -36,39 +36,22 @@ def settings_page(user_id):
         "Tap a button to change it."
     )
     return text, keyboard(
-        [("🖼 Thumbnail, Cover & Watermark", "thumbnail")],
+        [("🖼 Thumbnail & Watermark", "thumbnail")],
         [("💬 Caption", "caption"), ("🏷 Metadata", "metadata")],
         [("💳 My Plan", "myplan"), ("🏠 Home", "home")],
     )
 
 
-def _switch(name, on, data):
-    """An on/off button. Pressing it changes the setting to the other state."""
-    return (f"{name}: ON ✅", f"{data}_off") if on else (f"{name}: OFF ❌", f"{data}_on")
-
-
-PICTURES = {"own_photo": "your photo", "cover": "the video's cover", "thumbnail": "the file's own thumbnail",
-            "frame": "a frame from the video"}
-
-
 def thumbnail_page(user_id):
     s = picture_settings(_user(user_id))
-    order = "\n".join(f"{i}. {PICTURES[name]}" for i, name in enumerate(picture_order(s), 1))
-    text = (
-        "<b>🖼 Thumbnail, Cover &amp; Watermark</b>\n\n"
-        f"<b>Your photo:</b> {'✅ set' if s['photo'] else '❌ not set'}. Send me a photo at any time to set or change it.\n"
-        f"<b>Watermark:</b> {'on' if s['wm'] else 'off'}\n\n"
-        f"<b>For each upload I use the first one I find:</b>\n{order}\n\n"
-        + ("Videos get it as the thumbnail and, if it is big enough, as the full-size cover." if s["use_cover"]
-           else "Only the small thumbnail is sent, without a cover.")
-    )
+    text = "<b>🖼 Thumbnail</b>\n\n<b>Now:</b> " + ("your photo on every file" if s["mine"] else "each file keeps its own picture")
+    text += " + your watermark" if s["wm"] else ""
+    text += "\n\nTo change your photo, send me a new one." if s["mine"] else ""
     return text, keyboard(
-        [("✅ My photo for every file" if s["mine"] else "My photo for every file", "pic_mine")],
-        [("The file's own picture" if s["mine"] else "✅ The file's own picture", "pic_file")],
-        [_switch("🎬 Use covers", s["use_cover"], "cover")],
-        [_switch("🎞 Make a cover if missing", s["frame_cover"], "frame")] if s["use_cover"] and not s["mine"] else [],
-        [("💧 Watermark", "watermark")],
-        [("👁 View my photo", "thumb_view"), ("🗑 Delete my photo", "thumb_delete")] if s["photo"] else [],
+        [("File's picture", "pic_file"), ("✅ My photo", "pic_mine")] if s["mine"]
+        else [("✅ File's picture", "pic_file"), ("My photo", "pic_mine")],
+        [("👁 View photo", "thumb_view"), ("🗑 Delete photo", "thumb_delete")] if s["mine"] else [],
+        [(f"💧 Watermark: {'on' if s['wm'] else 'off'}", "watermark")],
         [("🔙 Settings", "settings")],
     )
 
@@ -82,16 +65,13 @@ def watermark_page(user_id):
         return "<b>💧 Watermark</b>\n\nYour text, drawn on the cover and the thumbnail of each file.", keyboard(
             [("✏️ Set the text", "wm_text")], [("🔙 Thumbnail", "thumbnail")])
     text = f"<b>💧 Watermark</b>\n\n<b>Text:</b>\n<code>{esc(s['wm_text'])}</code>\n\nUse the arrows to choose its place."
-    if s["wm"] and s["mine"] and not s["wm_photo"]:
-        text += "\n\n⚠️ You use your own photo for every file, and the watermark is off for it."
     places = [("✅" if place == s["wm_place"] else arrow, f"wm_place:{place}") for place, arrow in ARROWS.items()]
     return text, keyboard(
-        [_switch("💧 Watermark", s["wm"], "wm")],
+        [("💧 Watermark: ON ✅", "wm_off") if s["wm"] else ("💧 Watermark: OFF ❌", "wm_on")],
         [("✏️ Change text", "wm_text"), ("👁 Preview", "wm_preview")],
         places[:3], places[3:6], places[6:],
         [(f"Size: {s['wm_size']}", "wm_next:size"), (f"Color: {s['wm_color']}", "wm_next:color")],
         [(f"Opacity: {WM_STRENGTHS[s['wm_strength']]:.0%}", "wm_next:strength")],
-        [_switch("🖼 Also on my photo", s["wm_photo"], "wmphoto")],
         [("🔙 Thumbnail", "thumbnail")],
     )
 
@@ -157,29 +137,25 @@ async def view_photo(bot, query):
         await bot.send_photo(query.message.chat.id, photo, reply_markup=keyboard([("✖️ Close", "cancel")]))
 
 
-# ------------------------------------------------------------------ thumbnail, cover and watermark
+# ------------------------------------------------------------------ thumbnail and watermark
 
 @Client.on_callback_query(filters.regex("^pic_(mine|file)$"))
 async def choose_picture(bot, query):
     user_id, picture = query.from_user.id, query.matches[0].group(1)
     if picture == "mine" and not _user(user_id).get("file_id"):
-        return await query.answer("Send me a photo first. Then I use it for every file.", show_alert=True)
+        await query.answer()  # plugins/thumbfunction.py saves the photo and shows the page again
+        return await show(query.message, "<b>🖼 My photo</b>\n\nSend me the photo you want on every file.",
+                          keyboard([("✖️ Cancel", "thumbnail")]))
     setpicture(user_id, picture=picture)
     await query.answer("Saved ✅")
     await show(query.message, *thumbnail_page(user_id))
 
 
-SWITCHES = {"cover": ("use_cover", thumbnail_page), "frame": ("frame_cover", thumbnail_page),
-            "wm": ("wm", watermark_page), "wmphoto": ("wm_photo", watermark_page)}
-
-
-@Client.on_callback_query(filters.regex("^(cover|frame|wm|wmphoto)_(on|off)$"))
-async def flip_switch(bot, query):
-    user_id, (switch, state) = query.from_user.id, query.matches[0].groups()
-    setting, page = SWITCHES[switch]
-    setpicture(user_id, **{setting: state == "on"})
+@Client.on_callback_query(filters.regex("^wm_(on|off)$"))
+async def switch_watermark(bot, query):
+    setpicture(query.from_user.id, wm=query.data == "wm_on")
     await query.answer("Saved ✅")
-    await show(query.message, *page(user_id))
+    await show(query.message, *watermark_page(query.from_user.id))
 
 
 @Client.on_callback_query(filters.regex(f"^wm_place:({'|'.join(WM_PLACES)})$"))

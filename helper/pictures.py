@@ -32,28 +32,18 @@ def picture_settings(user):
     return {
         "photo": photo,
         "mine": bool(photo) and user.get("picture", "mine") == "mine",  # the user's photo for every file?
-        "use_cover": user.get("use_cover", True),
-        "frame_cover": user.get("frame_cover", False),
-        "wm": user.get("wm", False),
+        "wm": bool(user.get("wm") and user.get("wm_text")),
         "wm_text": user.get("wm_text") or "",
         "wm_place": user.get("wm_place", "b"),
         "wm_size": user.get("wm_size", "M"),
         "wm_color": user.get("wm_color", "white"),
         "wm_strength": user.get("wm_strength", "strong"),
-        "wm_photo": user.get("wm_photo", False),
     }
-
-
-def picture_order(s):
-    """The pictures to try for an upload, best first."""
-    order = ["own_photo"] if s["mine"] else []
-    if s["use_cover"]:
-        order += ["cover", "frame"] if s["frame_cover"] else ["cover"]
-    return list(dict.fromkeys(order + ["thumbnail", "frame"]))
 
 
 async def prepare_pictures(client, media, path, s, folder, own_photo_client=None):
     """Returns (thumbnail, cover) for an upload. Both can be None; only videos can be sent with a cover.
+    Uses the first picture that works: the user's photo (if chosen), the video's cover, the file's thumbnail, a frame.
     media: the Telegram file, path: the downloaded one, s: picture_settings(), folder: where the pictures are saved.
     own_photo_client: the bot, when another account reads the file (a file ID only works for the account that got it)."""
     cover, thumbs = getattr(media, "video_cover", None), getattr(media, "thumbs", None)
@@ -62,7 +52,7 @@ async def prepare_pictures(client, media, path, s, folder, own_photo_client=None
         "cover": (client, cover and cover.file_id),
         "thumbnail": (client, thumbs and thumbs[0].file_id),
     }
-    for name in picture_order(s):
+    for name in (["own_photo"] if s["mine"] else []) + ["cover", "thumbnail", "frame"]:
         target = os.path.join(folder, f"{name}.jpg")
         try:
             if name == "frame":
@@ -71,21 +61,20 @@ async def prepare_pictures(client, media, path, s, folder, own_photo_client=None
                 account, file_id = sources[name]
                 picture = file_id and await account.download_media(file_id, file_name=target)
             if picture:
-                marked = s["wm"] and s["wm_text"] and (name != "own_photo" or s["wm_photo"])
-                return await asyncio.to_thread(_make_both, picture, s, marked, folder)
+                return await asyncio.to_thread(_make_both, picture, s, folder)
         except Exception as e:
             log.warning("Could not use the %s: %s", name, e)
     return None, None
 
 
-def _make_both(path, s, marked, folder):
+def _make_both(path, s, folder):
     img = Image.open(path).convert("RGB")
-    if marked:
+    if s["wm"]:
         img = watermark(img, s)
         path = os.path.join(folder, "marked.jpg")
         img.save(path, "JPEG", quality=92)
     # a small picture is no better as a cover than as a thumbnail
-    cover = path if s["use_cover"] and max(img.size) > THUMB_SIDE else None
+    cover = path if max(img.size) > THUMB_SIDE else None
     return _save_thumbnail(img, os.path.join(folder, "thumb.jpg")), cover
 
 
