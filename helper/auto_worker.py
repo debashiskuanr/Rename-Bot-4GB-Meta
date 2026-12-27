@@ -94,9 +94,11 @@ def pipe_title(p):
 
 async def tell(owner_id, text, *rows):
     try:
-        await _bot.send_message(owner_id, text, reply_markup=keyboard(*rows), **STYLE)
-    except Exception as e:
-        log.warning("Could not message %s: %s", owner_id, e)
+        # Telegram may refuse a message with an empty keyboard
+        await _bot.send_message(owner_id, text, reply_markup=keyboard(*rows) if rows else None, **STYLE)
+    except Exception:
+        log.info("This did not reach user %s: %s", owner_id, text)
+        log.exception("Could not send a message to user %s", owner_id)
 
 
 # ------------------------------------------------------------------ rights
@@ -289,7 +291,8 @@ async def _tell_left(pid, messages):
         await tell(p["owner_id"], f"↩️ <b>{len(messages)} forwarded file(s) left alone</b> · Auto Rename #{pid}\n"
                    f"Telegram doesn't allow replacing the file of a forwarded post.\n\n" + "\n".join(
                        f"• <a href=\"{m.link}\">{esc(media_of(m).file_name or f'Post {m.id}', 90)}</a>"
-                       f" · {humanbytes(media_of(m).file_size)}" for m in part) + (f"\n…and {more} more" if more > 0 else ""))
+                       f" · {humanbytes(media_of(m).file_size)}" for m in part) + (f"\n…and {more} more" if more > 0 else ""),
+                   [("↩️ Show all left files", "q:left:0")])
         await asyncio.sleep(1)
 
 

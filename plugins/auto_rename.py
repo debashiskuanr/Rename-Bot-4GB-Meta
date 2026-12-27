@@ -25,6 +25,7 @@ MEDIA = filters.video | filters.document | filters.audio
 SAMPLE_NAME = "[Join @OldChannel] Movie.Name.2024.1080p.WEB-DL.DD+5.1.H.264-www.site.com.mkv"
 CAM_WORDS = ["HDCAM", "HDTC", "HDTS", "HQCAM", "CAM", "CAMRip", "HDCamRip", "TC", "Telesync", "Telecine", "PreDVD",
              "PreDVDRip", "DVDScr"]
+LEFT_ON_PAGE = 20
 ACCOUNTS = {"user": "your premium account (files up to 4 GB)", "bot": "this bot (files up to 2 GB)"}
 
 _new = {}  # user ID -> the Auto Rename job they are setting up
@@ -613,8 +614,38 @@ async def _queue_page(uid):
         [("▶️ Resume", "q:resume") if paused else ("⏸ Pause", "q:pause"), ("🔄 Refresh", "q:show")],
         [("⏭ Skip the current file", "q:skip")] if cur else [],
         [("🔁 Retry failed", "q:retry"), ("🧹 Clear failed", "q:clear")] if c["failed"] else [],
+        [(f"↩️ Left alone: {c['left']}", "q:left:0")] if c["left"] else [],
         [("⚡ Auto Rename", "ar"), ("🔙 Admin", "admin")],
     )
+
+
+async def _left_page(uid, page):
+    """The forwarded posts that were left alone, newest first."""
+    left = (await qdb.counts(owner_id=uid))["left"]
+    start = page * LEFT_ON_PAGE
+    files = (await qdb.find_jobs("left", start + LEFT_ON_PAGE, newest_first=True, owner_id=uid))[start:]
+    text = f"<b>↩️ Left alone: {left}</b>\n\n" + ("\n".join(
+        f"• <a href=\"{auto_worker.post_link(j)}\">{esc(j['file_name'] or 'File without a name', 90)}</a>"
+        f" · {humanbytes(j['file_size'])} · #{j['pid']}" for j in files) or "Nothing here.")
+    if files:
+        text += ("\n\nTelegram doesn't allow replacing the file of a forwarded post. To rename one, forward it to the channel "
+                 "again with <b>Hide sender's name</b>, then delete the old post.")
+    return text, keyboard(
+        ([("⬅️ Newer", f"q:left:{page - 1}")] if page else [])
+        + ([("Older ➡️", f"q:left:{page + 1}")] if left > start + LEFT_ON_PAGE else []),
+        [("🧹 Clear this list", "q:leftclear")] if left else [],
+        [("🔙 Queue", "q:show")],
+    )
+
+
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex(r"^q:left(?::(\d+)|clear)$"))
+async def left_files(bot, query):
+    uid, page = query.from_user.id, query.matches[0].group(1)
+    if page is None:
+        await query.answer(f"{await qdb.clear('left', uid)} file(s) taken off the list")
+        return await show(query.message, *await _queue_page(uid))
+    await query.answer()
+    await show(query.message, *await _left_page(uid, int(page)))
 
 
 @Client.on_message(ADMIN_ONLY & filters.command("queue"))
@@ -639,7 +670,7 @@ async def queue_buttons(bot, query):
         note = f"{await qdb.retry_failed(None, owner_id=uid)} file(s) queued again"
         auto_worker.wake()
     elif action == "clear":
-        note = f"{await qdb.clear_failed(uid)} failed file(s) cleared"
+        note = f"{await qdb.clear('failed', uid)} failed file(s) cleared"
     await query.answer(note)
     await show(query.message, *await _queue_page(uid))
 
@@ -694,5 +725,5 @@ async def retry_jobs(bot, message):
 
 @Client.on_message(ADMIN_ONLY & filters.command("clearfailed"))
 async def clear_failed(bot, message):
-    n = await qdb.clear_failed(message.from_user.id)
+    n = await qdb.clear("failed", message.from_user.id)
     await message.reply(f"🧹 {n} failed job(s) cleared.")

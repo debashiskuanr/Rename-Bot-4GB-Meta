@@ -219,7 +219,7 @@ async def counts(**match):
 
 
 async def find_jobs(status, limit=5, newest_first=False, **match):
-    order = [("finished_at", -1)] if newest_first else [("src_msg_id", 1)]
+    order = [("finished_at", -1), ("jid", -1)] if newest_first else [("src_msg_id", 1)]
     return await jobs.find({"status": status, **match}).sort(order).to_list(limit)
 
 
@@ -237,8 +237,9 @@ async def retry_failed(jid=None, owner_id=None):
     return res.modified_count
 
 
-async def clear_failed(owner_id=None):
-    query = {"status": "failed"}
+async def clear(status, owner_id=None):
+    """Take the files with this status (failed or left) off the list."""
+    query = {"status": status}
     if owner_id is not None:
         query["owner_id"] = owner_id
     res = await jobs.update_many(query, {"$set": {"status": "skipped"}})
