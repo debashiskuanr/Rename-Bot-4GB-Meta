@@ -28,6 +28,7 @@ LANG_NAMES = {
 }
 
 MP4_LIKE = {".mp4", ".m4v", ".mov"}
+MKV_LIKE = {".mkv", ".mka"}
 
 
 def lang_name(code):
@@ -79,6 +80,8 @@ async def probe(path):
             "codec": s.get("codec_name"),
             "language": tags.get("language") or tags.get("LANGUAGE"),
             "channels": s.get("channels"),
+            "filename": tags.get("filename"),  # of an attachment, such as a font
+            "mimetype": tags.get("mimetype"),
         })
         if kind == "video" and not info["width"]:
             info["width"] = s.get("width") or 0
@@ -94,23 +97,46 @@ async def clean_metadata(src, dst, tag_text="", info=None):
     """Copy src to dst without re-encoding, wiping ALL old metadata (global, per-track, chapters)
     and writing our own. Track language tags are read first and written back, so players still
     show the right language. Audio/subtitle titles become e.g. "Hindi - <tag_text>".
+    Fonts and covers stay; data tracks (timecodes) are left out, because MP4 files can't be written with them.
     Returns True on success."""
     info = info or await probe(src)
     if not has_av(info):
         return False
 
-    cmd = [
-        "ffmpeg", "-y", "-v", "error", "-i", src,
-        "-map", "0", "-c", "copy",
+    ext = os.path.splitext(dst)[1].lower()
+    kept, covers = [], []
+    for s in info["streams"]:
+        if s["type"] == "cover" and ext in MKV_LIKE:
+            covers.append(s)
+        elif s["type"] in ("video", "audio", "subtitle", "cover") or s["type"] == "attachment" and ext in MKV_LIKE:
+            kept.append(s)
+
+    cmd = ["ffmpeg", "-y", "-v", "error", "-i", src]
+    for s in kept:
+        cmd += ["-map", f"0:{s['index']}"]
+    cmd += [
+        "-c", "copy",
         "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
         "-fflags", "+bitexact",
     ]
+    pictures = []
+    for s in covers:  # ffmpeg would copy a cover as a second video track, so it is saved and attached again
+        kind = s["codec"].replace("mjpeg", "jpeg")
+        name = f"cover{len(pictures) or ''}.{kind.replace('jpeg', 'jpg')}"
+        picture = os.path.join(os.path.dirname(dst), name)
+        code, _, err = await run(["ffmpeg", "-y", "-v", "error", "-i", src, "-map", f"0:{s['index']}", "-c", "copy",
+                                  "-frames:v", "1", "-update", "1", picture])
+        if code == 0:
+            cmd += ["-attach", picture]
+            kept.append({"type": "attachment", "language": None, "filename": name, "mimetype": f"image/{kind}"})
+            pictures.append(picture)
+        else:
+            log.warning("The cover of %s could not be kept: %s", src, err.decode(errors="ignore")[-300:])
     if tag_text:
         for key in ("title", "comment", "artist", "author"):
             cmd += ["-metadata", f"{key}={tag_text}"]
 
-    for s in info["streams"]:
-        idx = s["index"]
+    for idx, s in enumerate(kept):
         language = (s["language"] or "").strip()
         if language and language.lower() != "und":
             cmd += [f"-metadata:s:{idx}", f"language={language}"]
@@ -121,12 +147,17 @@ async def clean_metadata(src, dst, tag_text="", info=None):
             title = " - ".join(p for p in (name, tag_text) if p)
             if title:
                 cmd += [f"-metadata:s:{idx}", f"title={title}"]
+        elif s["type"] == "attachment":  # an MKV file can't be written without these two
+            cmd += [f"-metadata:s:{idx}", f"filename={s['filename'] or f'attachment{idx}'}",
+                    f"-metadata:s:{idx}", f"mimetype={s['mimetype'] or 'application/octet-stream'}"]
 
-    if os.path.splitext(dst)[1].lower() in MP4_LIKE:
+    if ext in MP4_LIKE:
         cmd += ["-movflags", "+faststart"]  # lets Telegram start playback before the full download
     cmd.append(dst)
 
     code, _, err = await run(cmd)
+    for picture in pictures:
+        os.remove(picture)
     if code != 0 or not os.path.exists(dst) or os.path.getsize(dst) == 0:
         log.warning("Metadata cleaning failed for %s: %s", src, err.decode(errors="ignore")[-500:])
         if os.path.exists(dst):

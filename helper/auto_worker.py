@@ -633,6 +633,9 @@ async def _process(job, workdir):
         raise RuntimeError("Upload failed")
     await qdb.finish(job["_id"], sent.id, new_filename, warning)
     log.info("Job #%s done -> %s", job["jid"], new_filename)
+    if warning:
+        await tell(pipe["owner_id"], f"⚠️ <b>Renamed, but its old metadata could not be removed</b> · Auto Rename #{pipe['pid']}\n\n"
+                                     f"<a href=\"{sent.link}\">{esc(new_filename)}</a>")
 
     # 8. The source post
     if pipe["delete_source"] and not replace:
