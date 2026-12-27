@@ -139,7 +139,7 @@ The bot starts by itself after the reboot. Don't run `do-release-upgrade`: it ch
 | `No module named 'pkg_resources'` | Run `~/bot/venv/bin/pip install "setuptools<81"`, then restart the bot. |
 | GitHub run is red | Open the run and read the error, then try `~/deploy.sh` on the server. |
 | `Permission denied (publickey)` from GitHub | Check the `oracle-server` key in the repo's **Settings → Deploy keys**. |
-| Disk is full | Stop the bot, look in `~/bot/downloads` for leftover files, then start it again. |
+| Disk is full | Restart the bot. It deletes leftover files in `~/bot/downloads` when it starts. |
 
 ## 10. Set up a new server
 

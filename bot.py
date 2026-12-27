@@ -1,6 +1,7 @@
 # Rename-Bot-4GB-Meta\bot.py
 import asyncio
 import logging
+import shutil
 import traceback
 from pyrogram import Client, filters, idle
 from pyrogram.handlers import MessageHandler
@@ -43,6 +44,7 @@ async def main():
     started = []
     premium = None
     errors = None
+    shutil.rmtree("downloads", ignore_errors=True)  # files of renames that a restart or crash cut off
     try:
         # 1. Start the main bot client
         await bot.start()
