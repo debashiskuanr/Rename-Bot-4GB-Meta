@@ -10,6 +10,8 @@ from config import ADMINS
 
 STYLE = {"parse_mode": ParseMode.HTML, "link_preview_options": LinkPreviewOptions(is_disabled=True)}
 
+FILE_GONE = "❌ The original file was deleted. Please send it again."
+
 # user ID -> (ID of the question message, function for the answer, accept files too?)
 waiting = {}
 
@@ -43,6 +45,16 @@ async def show(message, text, buttons):
     except MessageNotModified:
         pass
     return message
+
+
+async def sent_file(client, message):
+    """The user's file that this menu message belongs to. None if it was deleted, and then the user is told.
+    Telegram is asked, because message.reply_to_message can be an old copy of a deleted message."""
+    file_id = message.reply_to_message_id
+    file = await client.get_messages(message.chat.id, file_id) if file_id else None
+    if file and file.media:
+        return file
+    await message.answer(FILE_GONE)
 
 
 async def ask(query, question, save, back, *rows, files=False):

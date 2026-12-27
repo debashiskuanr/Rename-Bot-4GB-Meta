@@ -4,6 +4,7 @@ from pyrogram import Client, filters
 from pyrogram.enums import MessageMediaType
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ForceReply, ReplyParameters
 from helper.database import dateupdate
+from helper.menus import sent_file
 from helper.name_cleaner import KNOWN_EXTS, safe_name, split_ext
 
 
@@ -17,8 +18,10 @@ async def refunc(client, message):
     else:
         new_name = safe_name(message.text)
         await message.delete() 
-        msg = await client.get_messages(message.chat.id, reply_message.id)
-        file = msg.reply_to_message
+        file = await sent_file(client, reply_message)
+        await reply_message.delete()
+        if not file:
+            return
         media = getattr(file, file.media.value)
         if "." in (media.file_name or ""):
             extn = media.file_name.rsplit('.', 1)[-1]
@@ -27,7 +30,6 @@ async def refunc(client, message):
         # "Mr. Robot S01E01" and "Movie.2024.x265" have a dot but no extension
         if not new_name.lower().endswith("." + extn.lower()) and split_ext(new_name)[1][1:] not in KNOWN_EXTS:
             new_name = new_name + "." + extn
-        await reply_message.delete()
 
         button = []
 
@@ -64,7 +66,9 @@ async def ai_rename(bot, update):
     await update.answer("Piracy is Crime...", show_alert=False)
     print("🤖 AI Renamer Triggered")
     message = update.message
-    file = message.reply_to_message
+    file = await sent_file(bot, message)
+    if not file:
+        return
     media = getattr(file, file.media.value)
 
     # Create a placeholder name tag for AI

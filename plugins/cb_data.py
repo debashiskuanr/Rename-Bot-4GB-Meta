@@ -12,6 +12,7 @@ from hachoir.metadata import extractMetadata
 from hachoir.parser import createParser
 from helper.database import *
 from helper.media_tools import probe
+from helper.menus import FILE_GONE, sent_file
 from helper.pictures import picture_settings, prepare_pictures
 from helper.smart_name import NAME_FORMAT, add_tag, file_details, new_caption
 import os, random, time, asyncio, humanize
@@ -47,7 +48,10 @@ def _rename_job(handler):
         if key in running:  # button pressed twice
             return
         new_filename = safe_name(ms.text.split(":-", 1)[1])
-        file = ms.reply_to_message.document or ms.reply_to_message.video or ms.reply_to_message.audio
+        original = ms.reply_to_message
+        if not (original and original.media):
+            return await ms.answer(FILE_GONE)
+        file = original.document or original.video or original.audio
         user_id = update.from_user.id
         new_day(user_id)
         user = find_one(user_id)
@@ -140,6 +144,8 @@ async def cancel(bot, update):
 async def rename(bot, update):
     await update.answer("Piracy is Crime...", show_alert=False)
     print("📌 Manual renamer is called.")
+    if not await sent_file(bot, update.message):
+        return
     date = int(update.message.date.timestamp())
     chat_id = update.message.chat.id
     id = update.message.reply_to_message_id
@@ -272,9 +278,8 @@ async def aud(bot, update, file, new_filename, workdir):
 @Client.on_callback_query(filters.regex("^ai_detect_language$"))
 async def ai_detect_language_handler(bot, update):
     await update.answer("Detecting language, please wait...", show_alert=False)
-    message = update.message.reply_to_message
+    message = await sent_file(bot, update.message)
     if not message:
-        await update.message.edit("<b>❌ Reply-to message not found.</b>")
         return
 
     file = message.document or message.video or message.audio
@@ -324,7 +329,9 @@ async def ai_detect_language_handler(bot, update):
 @Client.on_callback_query(filters.regex("^ffprobe_detect_language$"))
 async def ffprobe_detect_language_callback(bot, callback):
     await callback.answer("Piracy is Crime...", show_alert=False)
-    message = callback.message.reply_to_message
+    message = await sent_file(bot, callback.message)
+    if not message:
+        return
     probe_data = await probe_media_with_ffprobe(bot, message)
 
     if not probe_data:
