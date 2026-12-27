@@ -59,19 +59,11 @@ async def _join_url(client):
     return chat.invite_link or await client.export_chat_invite_link(FORCE_SUBS)
 
 
-@Client.on_message(
-    (filters.private & (filters.document | filters.audio | filters.video))
-    | filters.channel & (filters.document | filters.audio | filters.video)
-)
+@Client.on_message(filters.private & (filters.document | filters.audio | filters.video))
 async def process_user_upload(client, message):
 
     user_id = message.chat.id
     old = insert(int(user_id))
-
-    if message.from_user:
-        user_id = message.from_user.id
-    else:
-        user_id = message.chat.id
 
     if FORCE_SUBS:
         try:
@@ -95,28 +87,17 @@ async def process_user_upload(client, message):
                 )
             )
 
-            # FIX: Only send user details to log channel if it's a real user (not a channel)
-            if message.from_user:
-                await client.send_message(
-                    LOG_CHANNEL,
-                    (f"<b><u>New User Started The Bot</u></b>\n\n"
-                     f"<b>User ID :</b> <code>{user_id}</code>\n"
-                     f"<b>First Name :</b> {message.from_user.first_name}\n"
-                     f"<b>Last Name :</b> {message.from_user.last_name}\n"
-                     f"<b>User Name :</b> @{message.from_user.username}\n"
-                     f"<b>User Mention :</b> {message.from_user.mention}\n"
-                     f"<b>User Link :</b> <a href='tg://openmessage?user_id={user_id}'>Click Here</a>\n"
-                     f"<b>User Plan :</b> {user}")
-                )
-            else:
-                # Optional: Log for channels
-                await client.send_message(
-                    LOG_CHANNEL,
-                    (f"<b><u>New Channel Started The Bot</u></b>\n"
-                     f"<b>Channel ID :</b> <code>{user_id}</code>\n"
-                     f"<b>Channel Title :</b> {message.chat.title}\n"
-                     f"<b>User Plan :</b> {user}")
-                )
+            await client.send_message(
+                LOG_CHANNEL,
+                (f"<b><u>New User Started The Bot</u></b>\n\n"
+                 f"<b>User ID :</b> <code>{user_id}</code>\n"
+                 f"<b>First Name :</b> {message.from_user.first_name}\n"
+                 f"<b>Last Name :</b> {message.from_user.last_name}\n"
+                 f"<b>User Name :</b> @{message.from_user.username}\n"
+                 f"<b>User Mention :</b> {message.from_user.mention}\n"
+                 f"<b>User Link :</b> <a href='tg://openmessage?user_id={user_id}'>Click Here</a>\n"
+                 f"<b>User Plan :</b> {user}")
+            )
             return
 
     botdata(int(botid))

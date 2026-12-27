@@ -75,11 +75,6 @@ async def reload_sources():
             del seen[chat_id]
 
 
-def is_pipeline_chat(chat_id):
-    """True for every channel of a pipeline, on or off. The manual renamer must ignore posts there."""
-    return any(chat_id in (p["source_id"], p["dest_id"], p["backup_id"]) for p in _pipes)
-
-
 def client_for(kind):
     return _user if kind == "user" and _user else _bot
 

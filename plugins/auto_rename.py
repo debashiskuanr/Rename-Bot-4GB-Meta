@@ -6,7 +6,7 @@ Queue commands: /queue   /pause /resume   /skip [file]   /retry [file|all]   /cl
 """
 import re
 
-from pyrogram import Client, StopPropagation, enums, filters
+from pyrogram import Client, enums, filters
 from pyrogram.errors import RPCError
 from pyrogram.types import MessageOriginChannel
 
@@ -35,11 +35,7 @@ _new = {}  # user ID -> the Auto Rename job they are setting up
 
 @Client.on_message(filters.channel & MEDIA, group=-2)
 async def bot_channel_post(bot, message):
-    """Runs before the manual renamer (group 0). Channels of Auto Rename never get the manual
-    "What do you want me to do with this file?" question."""
     await auto_worker.handle_post(message)
-    if auto_worker.is_pipeline_chat(message.chat.id):
-        raise StopPropagation
 
 
 # ------------------------------------------------------------------ pages
