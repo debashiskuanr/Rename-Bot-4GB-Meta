@@ -2,10 +2,11 @@
 from pyrogram import Client, filters
 from pyrogram.errors import SessionPasswordNeeded, PhoneCodeInvalid, PasswordHashInvalid, PhoneNumberInvalid, ApiIdInvalid, ApiIdPublishedFlood
 import asyncio
+from config import ADMINS
 from helper.ask import ask as ask_user
 import os
 
-@Client.on_message(filters.command("generate_session") & filters.private)
+@Client.on_message(filters.command("generate_session") & filters.private & filters.user(ADMINS))
 async def generate_session(bot, message):
     user_id = message.from_user.id
     

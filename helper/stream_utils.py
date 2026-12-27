@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+from config import BOT_TOKEN
 from pyrogram import Client
 from typing import Any, Optional
 from pyrogram.types import Message
@@ -46,9 +49,9 @@ def get_media_from_message(message: "Message") -> Any:
             return media
 
 
-def get_hash(media_msg: Message) -> str:
-    media = get_media_from_message(media_msg)
-    return getattr(media, "file_unique_id", "")[:6]
+def get_hash(chat_id: int, message_id: int) -> str:
+    """Secret code for one file's stream link. Signed with the bot token, so only the bot can make it."""
+    return hmac.new(BOT_TOKEN.encode(), f"{chat_id}/{message_id}".encode(), hashlib.sha256).hexdigest()
 
 
 def get_name(media_msg: Message) -> str:

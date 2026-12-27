@@ -49,6 +49,16 @@ async def start(client, message):
     return    
 
 
+async def _join_url(client):
+    """Link for the "Update Channel" button. A numeric FORCE_SUBS has no t.me/<name> address of its own."""
+    if isinstance(FORCE_SUBS, str):
+        return f"https://t.me/{FORCE_SUBS}"
+    chat = await client.get_chat(FORCE_SUBS)
+    if chat.username:
+        return f"https://t.me/{chat.username}"
+    return chat.invite_link or await client.export_chat_invite_link(FORCE_SUBS)
+
+
 @Client.on_message(
     (filters.private & (filters.document | filters.audio | filters.video))
     | filters.channel & (filters.document | filters.audio | filters.video)
@@ -78,7 +88,7 @@ async def process_user_upload(client, message):
                         [
                             InlineKeyboardButton(
                                 "🔺 Update Channel 🔺",
-                                url=f"https://t.me/{FORCE_SUBS}"
+                                url=await _join_url(client)
                             )
                         ]
                     ]

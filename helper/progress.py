@@ -1,6 +1,7 @@
 # helper\progress.py
 import math
 import time
+from pyrogram import StopTransmission
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 
@@ -8,12 +9,22 @@ from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 
 _last_edit = {}  # (chat_id, message_id) -> time of the last progress edit
 PROGRESS_EDIT_INTERVAL = 6
+running = {}  # (chat_id, message_id) of a running rename's progress message -> True once Cancel is pressed
+
+
+def cancel_rename(message):
+    key = (message.chat.id, message.id)
+    if key in running:
+        running[key] = True
 
 
 async def progress_for_pyrogram(current, total, ud_type, message, start):
     now = time.time()
     diff = max(now - start, 0.001)
     key = (message.chat.id, message.id)
+    if running.get(key):
+        _last_edit.pop(key, None)
+        raise StopTransmission  # the download/upload call then returns None
     if now - _last_edit.get(key, 0) >= PROGRESS_EDIT_INTERVAL or current == total:
         _last_edit[key] = now
         if current == total:

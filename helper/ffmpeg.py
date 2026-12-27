@@ -15,7 +15,7 @@ import subprocess
 from config import LOG_CHANNEL, PORT
 from .ai_language_detector import ai_detect_audio_language
 from .stream_utils import get_hash
-from .media_tools import clean_metadata, fit_thumbnail
+from .media_tools import clean_metadata, fit_thumbnail, probe
 
 from pymediainfo import MediaInfo
 
@@ -87,12 +87,10 @@ async def ai_rename_file(bot, file_path, file_name):
         AI_FILES_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "AI_Files")
         os.makedirs(AI_FILES_DIR, exist_ok=True)  # ensure folder exists
 
-        base_name = os.path.splitext(os.path.basename(file_path))[0]
-        print("This is the base Name :: ",base_name)
-
         # Step 1: get streams using helper
-        media_streams = await get_media_streams(file_path)
-        streams = media_streams["audio"]
+        info = await probe(file_path)
+        streams = [s for s in info["streams"] if s["type"] == "audio"]
+        start = 300 if info["duration"] > 360 else 0  # skip the intro, but only if the file is long enough
 
         print(f"🎧 Audio streams found: {streams}")
 
@@ -101,13 +99,13 @@ async def ai_rename_file(bot, file_path, file_name):
 
         # Step 2: extract each audio stream
         for i, stream_index in enumerate(streams):
-            temp_file = f"{base_name}_audio{i}.aac"
+            temp_file = f"{file_path}_audio{i}.aac"
 
             # Extract short segment for language detection
             command = [
                 "ffmpeg", "-y",
                 "-i", file_path,
-                "-ss", "00:05:00",      # start at 10 min
+                "-ss", str(start),
                 "-t", "00:10:00",       # 2-minute clip
                 "-map", f"0:a:{i}",
                 "-c:a", "aac",
@@ -123,13 +121,14 @@ async def ai_rename_file(bot, file_path, file_name):
                 continue
 
             # Step 3: detect language
-            detected_language = await ai_detect_audio_language(temp_file)
-            print(f"🌐 Stream {i} detected language: {detected_language}")
+            detected = await ai_detect_audio_language(temp_file)  # (language, probability) or None
+            print(f"🌐 Stream {i} detected language: {detected}")
 
             # Step 4: append detected language to file name
-            name, ext = os.path.splitext(file_name)
-            file_name = f"{name}_{detected_language}{ext}"
-            print(f"📝 Updated file name: {file_name}")
+            if detected and detected[0] != "Unknown":
+                name, ext = os.path.splitext(file_name)
+                file_name = f"{name}_{detected[0]}{ext}"
+                print(f"📝 Updated file name: {file_name}")
 
             # # Step 5: rename & move to AI_Files folder
             # output_file = os.path.join(AI_FILES_DIR, f"{base_name}_audio{i}_{detected_language}.aac")
@@ -295,7 +294,7 @@ async def smart_language_detection(client, message, ms=None):
     try:
         from config import PORT
         from .stream_utils import get_hash
-        stream_url = f"http://127.0.0.1:{PORT}/{message.chat.id}/{message.id}?hash={get_hash(message)}"
+        stream_url = f"http://127.0.0.1:{PORT}/{message.chat.id}/{message.id}?hash={get_hash(message.chat.id, message.id)}"
     except Exception as e:
         print(f"❌ Failed to generate stream URL: {e}")
         return {}

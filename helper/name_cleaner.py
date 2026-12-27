@@ -40,6 +40,11 @@ def split_ext(file_name):
     return base, ext.lower()
 
 
+def safe_name(text):
+    """A typed or sender-given name as one plain file name: no folders, no line breaks."""
+    return re.sub(r"[/\\\x00-\x1f]", " ", text).strip()
+
+
 def clean_name(file_name):
     """'[Join @XYZ] The.Movie.2024.1080p.WEB-DL.www.site.com.mkv' -> ('The Movie 2024 1080p WEB-DL', '.mkv')."""
     base, ext = split_ext(file_name)

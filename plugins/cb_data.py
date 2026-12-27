@@ -1,7 +1,10 @@
 # Rename-Bot-4GB-Meta-main\plugins\cb_data.py
+import functools
 import os
-from helper.progress import progress_for_pyrogram
-from pyrogram import Client, filters
+import shutil
+from helper.name_cleaner import safe_name, split_ext
+from helper.progress import cancel_rename, progress_for_pyrogram, running
+from pyrogram import Client, StopTransmission, filters
 from pyrogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, ForceReply, CallbackQuery, ReplyParameters)
 from hachoir.metadata import extractMetadata
 from hachoir.parser import createParser
@@ -32,18 +35,65 @@ app = Client("VickyBotz", api_id=API_ID, api_hash=API_HASH, session_string=STRIN
 
 
 
-def _cleanup(*paths):
-    """Delete temp files (downloads / Metadata copies) and ignore ones that are already gone."""
-    for p in paths:
+def _rename_job(handler):
+    """Shared by the three upload buttons. Each rename gets its own folder and counts towards the quota.
+    On an error or Cancel the quota is given back; the folder is always deleted."""
+    @functools.wraps(handler)
+    async def run(bot, update):
+        await update.answer("Piracy is Crime...", show_alert=False)
+        ms = update.message
+        key = (ms.chat.id, ms.id)
+        if key in running:  # button pressed twice
+            return
+        new_filename = safe_name(ms.text.split(":-", 1)[1])
+        file = ms.reply_to_message.document or ms.reply_to_message.video or ms.reply_to_message.audio
+        user_id = update.from_user.id
+        workdir = f"downloads/{ms.chat.id}_{ms.id}"
+        used_limit(user_id, find_one(user_id)["used_limit"] + file.file_size)
+        running[key] = False
         try:
-            if p and os.path.exists(p):
-                os.remove(p)
-        except OSError as e:
-            print("Cleanup failed for", p, e)
+            await handler(bot, update, file, new_filename, workdir)
+            if running[key]:
+                raise StopTransmission
+            await ms.delete()
+        except Exception as e:
+            used_limit(user_id, max(0, find_one(user_id)["used_limit"] - file.file_size))
+            if not running[key]:
+                print("Rename failed ::", type(e).__name__, e)
+                await ms.edit(str(e))
+        finally:
+            del running[key]
+            shutil.rmtree(workdir, ignore_errors=True)
+    return run
+
+
+async def _fetch(bot, ms, file, new_filename, workdir):
+    """Download the file, then apply the AI name and the metadata if wanted. Returns (path to upload, file name)."""
+    path = await bot.download_media(
+        message=file,
+        file_name=f"{workdir}/source/file{split_ext(file.file_name)[1]}",
+        progress=progress_for_pyrogram,
+        progress_args=("🚀 Try To Downloading...  ⚡",  ms, time.time())
+    )
+    if not path:
+        raise StopTransmission  # cancelled
+
+    if new_filename == "AI_Renamer":
+        new_filename = safe_name(await ai_rename_file(bot, path, file.file_name or "file.mkv"))
+
+    final_path = f"{workdir}/{new_filename}"
+    _, _, use_metadata, metadata = find(ms.chat.id)
+    if not use_metadata:
+        await ms.edit("🚀 Mode Changing...  ⚡")
+    elif await add_metadata(path, final_path, metadata, ms):
+        return final_path, new_filename
+    os.rename(path, final_path)
+    return final_path, new_filename
 
 
 @Client.on_callback_query(filters.regex('^cancel$'))
 async def cancel(bot, update):
+    cancel_rename(update.message)
     await update.answer("Piracy is Crime...", show_alert=False)
     try:
         await update.message.delete()
@@ -75,89 +125,13 @@ async def rename(bot, update):
 
 
 @Client.on_callback_query(filters.regex("^upload_video$"))
-async def vid(bot, update):
-    await update.answer("Piracy is Crime...", show_alert=False)
+@_rename_job
+async def vid(bot, update, file, new_filename, workdir):
     print("📌 This is in Video call back data :: ")
-
-    # Creating Directory for Metadata
-    if not os.path.isdir("Metadata"):
-        os.mkdir("Metadata")
-
-    
-    used_ = find_one(update.from_user.id)
-    used = used_["used_limit"]
-    date = used_["date"]
-
-    new_name = update.message.text
-    name = new_name.split(":-")
-    new_filename = name[1].strip()
-    file_path = f"downloads/{new_filename}"
     print("file name :",new_filename)
 
-    message = update.message.reply_to_message
-
-    file = message.document or message.video or message.audio
-
-    hinata = message
-
     ms = await update.message.edit("🚀 Try To Download...  ⚡")
-    used_limit(update.from_user.id, file.file_size)
-    c_time = time.time()
-    total_used = used + int(file.file_size)
-    used_limit(update.from_user.id, total_used)
-
-    try:
-        path = await bot.download_media(
-            message=file,
-            progress=progress_for_pyrogram,
-            progress_args=("🚀 Try To Downloading...  ⚡",  ms, c_time)
-        )
-
-    except Exception as e:
-        neg_used = used - int(file.file_size)
-        used_limit(update.from_user.id, neg_used)
-        await ms.edit(str(e))
-        return
-
-    file_name = file.file_name
-    # AI Rename
-    if "AI_Renamer" in new_filename:
-        print("🤖 AI Renamer Detected – Running AI Rename Flow")
-        try:
-            ai_new_name = await ai_rename_file(bot, path, file_name)
-
-            new_filename = ai_new_name  # use this name for captions
-            print(f"✅ AI suggested file name: {new_filename}")
-
-        except Exception as e:
-            print(f"❌ Error in AI Renamer flow: {e}")
-            final_path = path  # fallback
-
-
-    # Metadata Adding Code
-    _bool_metadata = find(int(message.chat.id))[2]
-    
-    if _bool_metadata:
-        metadata = find(int(message.chat.id))[3]
-        metadata_path = f"Metadata/{new_filename}"
-        if not await add_metadata(path, metadata_path, metadata, ms):
-            _bool_metadata = False
-    else:
-        await ms.edit("🚀 Mode Changing...  ⚡")
-
-    # Ensure downloads folder exists
-    if not os.path.exists("downloads"):
-        os.mkdir("downloads")
-
-    final_path = f"downloads/{new_filename}"
-
-    # Only rename if path is different and file exists
-    if os.path.exists(path) and path != final_path:
-        # print("You are in Rename function, path ::",path)
-        # print("final Path ::",final_path)
-        os.rename(path, final_path)
-    else:
-        final_path = path  # Use downloaded path directly
+    final_path, new_filename = await _fetch(bot, ms, file, new_filename, workdir)
 
     user_id = int(update.message.chat.id)
     data = find(user_id)
@@ -186,19 +160,20 @@ async def vid(bot, update):
     else:
         caption = f"**{new_filename}**"
 
+    ph_path = None
+    thumb_path = f"{workdir}/source/thumb.jpg"
     if thumb:
-        ph_path = await bot.download_media(thumb)
+        ph_path = await bot.download_media(thumb, file_name=thumb_path)
         fit_thumbnail(ph_path)
-        c_time = time.time()
     elif (update.message.reply_to_message.video):
         media = update.message.reply_to_message.video
         if (media.video_cover):
             print("Cover Detected, adding cover Image to the Video.")
-            ph_path = await bot.download_media(media.video_cover.file_id)
+            ph_path = await bot.download_media(media.video_cover.file_id, file_name=thumb_path)
         elif media.thumbs:
             print("✅ Adding Thumb Image to the Video.")
             first_thumb = media.thumbs[0]  # pick the first thumbnail
-            ph_path = await bot.download_media(first_thumb.file_id)
+            ph_path = await bot.download_media(first_thumb.file_id, file_name=thumb_path)
         else:
             print("No Cover & Thumb Detected.")
 
@@ -218,130 +193,30 @@ async def vid(bot, update):
 
 
     value = 2090000000
-    if value < file.file_size:
-        await ms.edit("🚀 Try To Upload...  ⚡")
-        try:
-            filw = await app.send_video(
-                LOG_CHANNEL,
-                video=metadata_path if _bool_metadata else final_path,
-                file_name=new_filename,
-                thumb=ph_path,
-                duration=duration,
-                width=width,
-                height=height,
-                caption=caption,
-                progress=progress_for_pyrogram,
-                progress_args=("🚀 Try To Uploading...  ⚡",  ms, c_time)
-            )
-
-            from_chat = filw.chat.id
-            mg_id = filw.id
-            await asyncio.sleep(2)
-            await bot.copy_message(update.from_user.id, from_chat, mg_id)
-            
-            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
-
-            try:
-                if ph_path and os.path.exists(ph_path):
-                    os.remove(ph_path)
-                    await ms.delete()
-            except:
-                pass
-                
-        except Exception as e:
-            neg_used = used - int(file.file_size)
-            used_limit(update.from_user.id, neg_used)
-            await ms.edit(str(e))
-            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
-            try:
-                if ph_path and os.path.exists(ph_path):
-                    os.remove(ph_path)
-                    await ms.delete()
-            except:
-                return
-    else:
-        await ms.edit("🚀 Try To Upload...  ⚡")
-        c_time = time.time()
-        try:
-            await bot.send_video(
-                update.from_user.id,
-                video=metadata_path if _bool_metadata else final_path,
-                file_name=new_filename,
-                thumb=ph_path,
-                duration=duration,
-                width=width,
-                height=height,
-                caption=caption,
-                progress=progress_for_pyrogram,
-                progress_args=("🚀 Try To Uploading...  ⚡", ms, c_time)
-            )
-            print("File Path :: ",file_name)
-            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None, ph_path)
-            await ms.delete()
-            
-        except Exception as e:
-            neg_used = used - int(file.file_size)
-            used_limit(update.from_user.id, neg_used)
-            await ms.edit(str(e))
-            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
-            return
-
-
+    await ms.edit("🚀 Try To Upload...  ⚡")
+    big = file.file_size > value  # too big for a bot: the premium account uploads it to the log channel first
+    sent = await (app if big else bot).send_video(
+        LOG_CHANNEL if big else update.from_user.id,
+        video=final_path,
+        file_name=new_filename,
+        thumb=ph_path,
+        duration=duration,
+        width=width,
+        height=height,
+        caption=caption,
+        progress=progress_for_pyrogram,
+        progress_args=("🚀 Try To Uploading...  ⚡",  ms, time.time())
+    )
+    if big and sent:
+        await asyncio.sleep(2)
+        await bot.copy_message(update.from_user.id, sent.chat.id, sent.id)
 
 
 @Client.on_callback_query(filters.regex("^upload_document$"))
-async def doc(bot, update):
-    await update.answer("Piracy is Crime...", show_alert=False)
-
-    # Creating Directory for Metadata
-    if not os.path.isdir("Metadata"):
-        os.mkdir("Metadata")
-
-    new_name = update.message.text
-    used_ = find_one(update.from_user.id)
-    used = used_["used_limit"]
-    date = used_["date"]
-    new_filename = new_name.split(":-")[1].strip()
-    file_path = f"downloads/{new_filename}"
-    message = update.message.reply_to_message
-    file = message.document or message.video or message.audio
-    hinata = message
+@_rename_job
+async def doc(bot, update, file, new_filename, workdir):
     ms = await update.message.edit("🚀 Try To Download...  ⚡")
-    used_limit(update.from_user.id, file.file_size)
-    c_time = time.time()
-    total_used = used + int(file.file_size)
-    used_limit(update.from_user.id, total_used)
-    try:
-        path = await bot.download_media(message=file, progress=progress_for_pyrogram, progress_args=("🚀 Try To Downloading...  ⚡",  ms, c_time))
-
-    except Exception as e:
-        neg_used = used - int(file.file_size)
-        used_limit(update.from_user.id, neg_used)
-        await ms.edit(str(e))
-        return
-    
-    # Metadata Adding Code
-    _bool_metadata = find(int(message.chat.id))[2] 
-    
-    if _bool_metadata:
-        metadata = find(int(message.chat.id))[3]
-        metadata_path = f"Metadata/{new_filename}"
-        if not await add_metadata(path, metadata_path, metadata, ms):
-            _bool_metadata = False
-    else:
-        await ms.edit("🚀 Mode Changing...  ⚡")
-
-    # Ensure downloads folder exists
-    if not os.path.exists("downloads"):
-        os.mkdir("downloads")
-
-    final_path = f"downloads/{new_filename}"
-
-    # Only rename if path is different and file exists
-    if os.path.exists(path) and path != final_path:
-        os.rename(path, final_path)
-    else:
-        final_path = path  # Use downloaded path directly
+    final_path, new_filename = await _fetch(bot, ms, file, new_filename, workdir)
 
     user_id = int(update.message.chat.id)
     data = find(user_id)
@@ -357,132 +232,38 @@ async def doc(bot, update):
             filename=new_filename, filesize=humanbytes(file.file_size))
     else:
         caption = f"**{new_filename}**"
+    ph_path = None
     if thumb:
-        ph_path = await bot.download_media(thumb)
+        ph_path = await bot.download_media(thumb, file_name=f"{workdir}/source/thumb.jpg")
         fit_thumbnail(ph_path)
-        c_time = time.time()
-
-    else:
-        ph_path = None
 
     value = 2090000000
-    if value < file.file_size:
-        await ms.edit("🚀 Try To Upload...  ⚡")
-        try:
-            filw = await app.send_document(
-                LOG_CHANNEL,
-                document=metadata_path if _bool_metadata else final_path,
-                file_name=new_filename,
-                thumb=ph_path,
-                caption=caption,
-                progress=progress_for_pyrogram,
-                progress_args=("🚀 Try To Uploading...  ⚡", ms, c_time)
-            )
-            from_chat = filw.chat.id
-            mg_id = filw.id
-            await asyncio.sleep(2)
-            await bot.copy_message(update.from_user.id, from_chat, mg_id)
-            await ms.delete()
-            
-            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
-            try:
-                if ph_path and os.path.exists(ph_path):
-                    os.remove(ph_path)
-
-            except:
-                pass
-            
-        except Exception as e:
-            neg_used = used - int(file.file_size)
-            used_limit(update.from_user.id, neg_used)
-            await ms.edit(str(e))
-            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
-            try:
-                if ph_path and os.path.exists(ph_path):
-                    os.remove(ph_path)
-            except:
-                return
-    else:
-        await ms.edit("🚀 Try To Upload...  ⚡")
-        c_time = time.time()
-        try:
-            await bot.send_document(
-                update.from_user.id,
-                document=metadata_path if _bool_metadata else final_path,
-                file_name=new_filename,
-                thumb=ph_path,
-                caption=caption,
-                progress=progress_for_pyrogram,
-                progress_args=("🚀 Try To Uploading...  ⚡",  ms, c_time)
-            )
-            await ms.delete()
-            
-            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
-            
-        except Exception as e:
-            neg_used = used - int(file.file_size)
-            used_limit(update.from_user.id, neg_used)
-            await ms.edit(str(e))
-            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
-            return
+    await ms.edit("🚀 Try To Upload...  ⚡")
+    big = file.file_size > value  # too big for a bot: the premium account uploads it to the log channel first
+    sent = await (app if big else bot).send_document(
+        LOG_CHANNEL if big else update.from_user.id,
+        document=final_path,
+        file_name=new_filename,
+        thumb=ph_path,
+        caption=caption,
+        progress=progress_for_pyrogram,
+        progress_args=("🚀 Try To Uploading...  ⚡",  ms, time.time())
+    )
+    if big and sent:
+        await asyncio.sleep(2)
+        await bot.copy_message(update.from_user.id, sent.chat.id, sent.id)
 
 
 
 @Client.on_callback_query(filters.regex("^upload_audio$"))
-async def aud(bot, update):
-    await update.answer("Piracy is Crime...", show_alert=False)
-
-    # Creating Directory for Metadata
-    if not os.path.isdir("Metadata"):
-        os.mkdir("Metadata")
-
-    new_name = update.message.text
-    used_ = find_one(update.from_user.id)
-    used = used_["used_limit"]
-    name = new_name.split(":-")
-    new_filename = name[1].strip()
-    file_path = f"downloads/{new_filename}"
-    message = update.message.reply_to_message
-    file = message.document or message.video or message.audio
-    hinata = message
-    total_used = used + int(file.file_size)
-    used_limit(update.from_user.id, total_used)
+@_rename_job
+async def aud(bot, update, file, new_filename, workdir):
     ms = await update.message.edit("🚀 Try To Download...  ⚡")
-    c_time = time.time()
-    try:
-        path = await bot.download_media(message=file, progress=progress_for_pyrogram, progress_args=("🚀 Try To Downloading...  ⚡",  ms, c_time))
-    except Exception as e:
-        neg_used = used - int(file.file_size)
-        used_limit(update.from_user.id, neg_used)
-        await ms.edit(str(e))
-        return
-    
-    # Metadata Adding Code
-    _bool_metadata = find(int(message.chat.id))[2] 
-    
-    if _bool_metadata:
-        metadata = find(int(message.chat.id))[3]
-        metadata_path = f"Metadata/{new_filename}"
-        if not await add_metadata(path, metadata_path, metadata, ms):
-            _bool_metadata = False
-    else:
-        await ms.edit("🚀 Mode Changing...  ⚡")
-        
-    # Ensure downloads folder exists
-    if not os.path.exists("downloads"):
-        os.mkdir("downloads")
-
-    final_path = f"downloads/{new_filename}"
-
-    # Only rename if path is different and file exists
-    if os.path.exists(path) and path != final_path:
-        os.rename(path, final_path)
-    else:
-        final_path = path  # Use downloaded path directly
+    final_path, new_filename = await _fetch(bot, ms, file, new_filename, workdir)
 
     duration = 0
     metadata = extractMetadata(createParser(final_path))
-    if metadata.has("duration"):
+    if metadata and metadata.has("duration"):
         duration = metadata.get('duration').seconds
     user_id = int(update.message.chat.id)
     data = find(user_id)
@@ -496,57 +277,22 @@ async def aud(bot, update):
     else:
         caption = f"**{new_filename}**"
 
+    ph_path = None
     if thumb:
-        ph_path = await bot.download_media(thumb)
+        ph_path = await bot.download_media(thumb, file_name=f"{workdir}/source/thumb.jpg")
         fit_thumbnail(ph_path)
-        await ms.edit("🚀 Try To Upload...  ⚡")
-        c_time = time.time()
-        try:
-            await bot.send_audio(
-                update.message.chat.id,
-                audio=metadata_path if _bool_metadata else final_path,
-                file_name=new_filename,
-                caption=caption,
-                thumb=ph_path,
-                duration=duration,
-                progress=progress_for_pyrogram,
-                progress_args=("🚀 Try To Uploading...  ⚡",  ms, c_time)
-            )
-            await ms.delete()
-            
-            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
-            if ph_path and os.path.exists(ph_path):
-                    os.remove(ph_path)
-            
-        except Exception as e:
-            neg_used = used - int(file.file_size)
-            used_limit(update.from_user.id, neg_used)
-            await ms.edit(str(e))
-            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
-            if ph_path and os.path.exists(ph_path):
-                    os.remove(ph_path)
-    else:
-        await ms.edit("🚀 Try To Upload...  ⚡")
-        c_time = time.time()
-        try:
-            await bot.send_audio(
-                update.message.chat.id,
-                audio=metadata_path if _bool_metadata else final_path,
-                file_name=new_filename,
-                caption=caption,
-                duration=duration,
-                progress=progress_for_pyrogram,
-                progress_args=("🚀 Try To Uploading...  ⚡",  ms, c_time)
-            )
-            await ms.delete()
-            
-            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
-            
-        except Exception as e:
-            await ms.edit(str(e))
-            neg_used = used - int(file.file_size)
-            used_limit(update.from_user.id, neg_used)
-            _cleanup(file_path, final_path, metadata_path if _bool_metadata else None)
+
+    await ms.edit("🚀 Try To Upload...  ⚡")
+    await bot.send_audio(
+        update.message.chat.id,
+        audio=final_path,
+        file_name=new_filename,
+        caption=caption,
+        thumb=ph_path,
+        duration=duration,
+        progress=progress_for_pyrogram,
+        progress_args=("🚀 Try To Uploading...  ⚡",  ms, time.time())
+    )
 
 
 
@@ -610,7 +356,7 @@ async def ai_detect_language_handler(bot, update):
 
 @Client.on_callback_query(filters.regex("^ffprobe_detect_language$"))
 async def ffprobe_detect_language_callback(bot, callback):
-    await update.answer("Piracy is Crime...", show_alert=False)
+    await callback.answer("Piracy is Crime...", show_alert=False)
     message = callback.message.reply_to_message
     probe_data = await probe_media_with_ffprobe(bot, message)
 
@@ -678,9 +424,10 @@ def get_full_language_name(lang_code):
     lang_code = lang_code.lower()
 
     try:
-        # Try alpha3
+        # Try alpha3 (video files may use the older codes too, e.g. "ger" for "deu")
         if len(lang_code) == 3:
-            return languages.get(alpha3=lang_code).name
+            table = languages.part3 if lang_code in languages.part3 else languages.part2b
+            return table[lang_code].name
 
         # Try alpha2
         if len(lang_code) == 2:

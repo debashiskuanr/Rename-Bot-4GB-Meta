@@ -20,7 +20,7 @@ from pyrogram.errors import FloodWait
 from helper import queue_db as qdb
 from helper.database import find as find_user_settings
 from helper.media_tools import clean_metadata, fit_thumbnail, has_av, make_thumbnail, probe
-from helper.name_cleaner import render_name, split_ext
+from helper.name_cleaner import render_name, safe_name, split_ext
 from helper.progress import humanbytes
 from helper.set import escape_invalid_curly_brackets
 
@@ -300,17 +300,20 @@ async def _process(job, workdir):
     # 1. Download
     _check_cancel()
     await qdb.set_stage(job["_id"], "downloading", 0)
+    # The sender's file name must not choose the path. A file without a name gets a safe one from the library.
+    sender_name = getattr(media, "file_name", None)
+    local_name = "file" + split_ext(sender_name)[1] if sender_name else ""
     path = await _with_floodwait(lambda: client.download_media(
-        msg, file_name=workdir + os.sep, progress=_progress_cb(job, "downloading", client)))
+        msg, file_name=os.path.join(workdir, local_name), progress=_progress_cb(job, "downloading", client)))
     _check_cancel()
     if not path or not os.path.exists(path):
         raise RuntimeError("Download failed")
 
     # 2. Name
-    original = getattr(media, "file_name", None) or os.path.basename(path)
+    original = sender_name or os.path.basename(path)
     fallback_ext = split_ext(os.path.basename(path))[1] or (".mp4" if msg.video else "")
     if pipe.get("rename_mode") == "keep":
-        new_name = original if split_ext(original)[1] else original + fallback_ext
+        new_name = safe_name(original if split_ext(original)[1] else original + fallback_ext)
     else:
         new_name = render_name(pipe.get("rename_template") or "{name}", original, fallback_ext)
 

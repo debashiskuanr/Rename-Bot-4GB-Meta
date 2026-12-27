@@ -2,6 +2,7 @@
 from pyrogram import Client, filters
 from pyrogram.enums import MessageMediaType
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ForceReply, ReplyParameters
+from helper.name_cleaner import KNOWN_EXTS, safe_name, split_ext
 
 
 
@@ -9,17 +10,20 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ForceRepl
 @Client.on_message(filters.private & filters.reply)
 async def refunc(client, message):
     reply_message = message.reply_to_message
-    if (reply_message.reply_markup) and isinstance(reply_message.reply_markup, ForceReply):
-        new_name = message.text 
+    if not (message.text and reply_message and isinstance(reply_message.reply_markup, ForceReply)):
+        message.continue_propagation()  # not a new file name: a command or a file sent as a reply
+    else:
+        new_name = safe_name(message.text)
         await message.delete() 
         msg = await client.get_messages(message.chat.id, reply_message.id)
         file = msg.reply_to_message
         media = getattr(file, file.media.value)
-        if not "." in new_name:
-            if "." in media.file_name:
-                extn = media.file_name.rsplit('.', 1)[-1]
-            else:
-                extn = "mkv"
+        if "." in (media.file_name or ""):
+            extn = media.file_name.rsplit('.', 1)[-1]
+        else:
+            extn = "mkv"
+        # "Mr. Robot S01E01" and "Movie.2024.x265" have a dot but no extension
+        if not new_name.lower().endswith("." + extn.lower()) and split_ext(new_name)[1][1:] not in KNOWN_EXTS:
             new_name = new_name + "." + extn
         await reply_message.delete()
 
@@ -60,7 +64,7 @@ async def refunc(client, message):
 @Client.on_callback_query(filters.regex("^airename$"))
 async def ai_rename(bot, update):
     await update.answer("Piracy is Crime...", show_alert=False)
-    print("🤖 AI Renamer Triggered :: ",update.message.reply_to_message.video.file_name or update)
+    print("🤖 AI Renamer Triggered")
     message = update.message
     file = message.reply_to_message
     media = getattr(file, file.media.value)

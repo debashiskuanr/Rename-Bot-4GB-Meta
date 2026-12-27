@@ -1,5 +1,5 @@
 # plugins\broadcast.py
-from pyrogram.errors import FloodWait
+from pyrogram.errors import FloodWait, InputUserDeactivated
 import asyncio
 from pyrogram import Client, filters
 from helper.database import getid, delete
@@ -13,7 +13,7 @@ from config import *
 async def broadcast(bot, message):
     if (message.reply_to_message):
         ms = await message.answer("Getting All IDs From Database. Please Wait...")
-        ids = getid()
+        ids = [i for i in getid() if i != bot.me.id]  # the bot's own entry holds the rename stats
         tot = len(ids)
         success = 0
         failed = 0
@@ -27,10 +27,11 @@ async def broadcast(bot, message):
                     await asyncio.sleep(e.value)
                     await message.reply_to_message.copy(id)
                 success += 1
-            except Exception:
+            except InputUserDeactivated:  # deleted account
                 failed += 1
                 delete({"_id": id})
-                pass
+            except Exception:
+                failed += 1
             try:
                 await ms.edit(f"Message Sent To {success} Chats. \n\n{failed} Chats Failed On Receiving Message. \n\nTotal - {tot}")
             except FloodWait as e:

@@ -1,9 +1,11 @@
 # server.py
+import hmac
 import math
 import re
 from aiohttp import web
 from pyrogram import Client
 from config import LOG_CHANNEL, PORT
+from helper.stream_utils import get_hash
 
 routes = web.RouteTableDef()
 tg_client = None  # We will pass the pyrogram bot here when starting
@@ -37,6 +39,11 @@ async def stream_handler(request):
     try:
         chat_id = int(request.match_info['chat_id'])
         message_id = int(request.match_info['message_id'])
+
+        # Only serve links the bot made itself
+        code = request.query.get('hash', '')
+        if not hmac.compare_digest(code.encode(), get_hash(chat_id, message_id).encode()):
+            return web.Response(status=403, text="Invalid link")
         
         # 1. Fetch message directly from the provided chat
         message = await tg_client.get_messages(chat_id, message_id)
