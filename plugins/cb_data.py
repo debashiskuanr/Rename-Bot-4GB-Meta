@@ -4,7 +4,7 @@ import html
 import logging
 import os
 import shutil
-from helper.name_cleaner import safe_name, split_ext
+from helper.name_cleaner import literal, safe_name, split_ext
 from helper.progress import Job, cancel_rename, live_status, progress_for_pyrogram, running, step
 from pyrogram import Client, StopTransmission, filters
 from pyrogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, ForceReply, CallbackQuery, ReplyParameters)
@@ -111,7 +111,7 @@ async def _caption(ms, file, final_path, file_name):
     """The user's caption with the file's details filled in, or just the file name."""
     user = find_one(ms.chat.id)
     if not user["caption"]:
-        return f"**{file_name}**"
+        return f"**{literal(file_name)}**"
     info = await probe(final_path)
     own_name = file_name.removeprefix(user.get("name_tag") or "")
     return new_caption(user["caption"], {

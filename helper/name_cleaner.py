@@ -46,6 +46,11 @@ def safe_name(text):
     return re.sub(r"[/\\\x00-\x1f]", " ", text).strip()
 
 
+def literal(text):
+    """Text that Telegram shows exactly as it is: "__", "**", "[" and so on would be formatting. Not for HTML pages."""
+    return re.sub(r"\*\*|__|--|~~|\|\||[`<>\[]", lambda m: "".join(f"&#{ord(c)};" for c in m[0]), str(text))
+
+
 def clean_name(file_name):
     """'[Join @XYZ] The.Movie.2024.1080p.WEB-DL.www.site.com.mkv' -> ('The Movie 2024 1080p WEB-DL', '.mkv')."""
     base, ext = split_ext(file_name)

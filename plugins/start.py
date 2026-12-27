@@ -10,6 +10,7 @@ from helper.database import insert, find_one, new_day, usertype, uploadlimit, ad
 from pyrogram.file_id import FileId
 from helper.date import check_expi
 from helper.menus import home_rows
+from helper.name_cleaner import literal
 from config import *
 
 token = BOT_TOKEN
@@ -199,7 +200,7 @@ Upgrade Your Plan To Rename Files Larger Than 2GB.
                         f"""
 __What Do You Want Me To Do With This File ?__
 
-**File Name :** `{filename}`
+**File Name :** `{literal(filename)}`
 **File Size :** {humanize.naturalsize(file.file_size)}
 **DC ID :** {dcid}
                         """,
@@ -276,7 +277,7 @@ Upgrade Your Plan To Rename Files Larger Than 2GB.
                 f"""
 __What Do You Want Me To Do With This File ?__
 
-**File Name :** `{filename}`
+**File Name :** `{literal(filename)}`
 **File Size :** {filesize}
 **DC ID :** {dcid}
                 """,

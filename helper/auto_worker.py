@@ -28,7 +28,7 @@ from helper.database import find_one
 from helper.ffmpeg import ai_rename_file
 from helper.media_tools import clean_metadata, has_av, probe
 from helper.menus import STYLE, esc, keyboard
-from helper.name_cleaner import render_name, safe_name, split_ext
+from helper.name_cleaner import literal, render_name, safe_name, split_ext
 from helper.pictures import picture_settings, prepare_pictures
 from helper.progress import humanbytes
 from helper.smart_name import NAME_FORMAT, add_tag, file_details, new_caption, new_name, read_details
@@ -603,7 +603,7 @@ async def _process(job, workdir):
             "filename": new_filename, "filesize": humanbytes(size),
             "duration": str(timedelta(seconds=info["duration"])) if info["duration"] else ""})
     else:
-        caption = f"**{new_filename}**"
+        caption = f"**{literal(new_filename)}**"
     caption = caption[:1024]
 
     # 7. Upload to the destination channel, or into the source post

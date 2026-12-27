@@ -5,7 +5,7 @@ import re
 import unicodedata
 
 from helper.media_tools import lang_name
-from helper.name_cleaner import clean_name, safe_name, split_ext
+from helper.name_cleaner import clean_name, literal, safe_name, split_ext
 
 NAME_FORMAT = ("{title} {year} {edition} {se} {pack} {episode_title} {quality} {video} {platform} {source} "
                "{languages} {dub} {audio} {codec} {subs}")
@@ -452,4 +452,4 @@ def new_caption(template, values):
     text = "\n".join(lines).replace("\0", "[").replace("\1", "]")
     if "\2" in before:  # something was left out: no double gaps
         text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    return _VARIABLE.sub(lambda m: str(values.get(m[1], m[0])), text)[:1024]  # Telegram's limit
+    return _VARIABLE.sub(lambda m: literal(values[m[1]]) if m[1] in values else m[0], text)[:1024]  # Telegram's limit

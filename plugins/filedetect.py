@@ -5,7 +5,7 @@ from pyrogram.enums import MessageMediaType
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ForceReply, ReplyParameters
 from helper.database import dateupdate
 from helper.menus import sent_file
-from helper.name_cleaner import KNOWN_EXTS, safe_name, split_ext
+from helper.name_cleaner import KNOWN_EXTS, literal, safe_name, split_ext
 
 
 
@@ -55,7 +55,7 @@ async def refunc(client, message):
 
 
         await message.answer(
-            text=f"**Select The Output File Type**\n\n**File Name :-** `{new_name}`",
+            text=f"**Select The Output File Type**\n\n**File Name :-** `{literal(new_name)}`",
             reply_parameters=ReplyParameters(message_id=file.id),
             reply_markup=InlineKeyboardMarkup(button)
         )
