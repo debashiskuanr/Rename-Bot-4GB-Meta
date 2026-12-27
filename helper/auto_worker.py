@@ -1,29 +1,37 @@
 # helper/auto_worker.py
-"""Auto pipeline: source channel post -> MongoDB job -> one worker processes jobs one by one.
+"""Auto Rename: source channel post -> MongoDB queue -> one worker renames the files one by one.
 
-Per job: download -> clean name -> wipe old metadata + write ours (no re-encode) -> thumbnail
--> caption -> upload straight to the destination channel -> delete temp files.
+Per file: rules -> backup -> download -> new name -> wipe old metadata + write ours (no re-encode) -> thumbnail
+-> caption -> upload to the destination channel, or replace the file in the source post -> delete temp files.
 
-The worker survives restarts: jobs live in MongoDB, interrupted jobs are re-queued on start, and
-posts made while the bot was offline are picked up from the source channel history (catch-up).
+Telegram numbers a channel's posts 1, 2, 3 ... so a source is read by number, from the last post that was read
+("last_msg_id") to the newest one. A new post only wakes the reader. That keeps the order of the channel, and also
+finds the posts made while the bot was offline or the pipeline was off. The queue survives restarts.
+
+"Pipeline" is the name in the code for one Auto Rename job of a user; "job" is one file in the queue.
 """
 import asyncio
+import functools
 import logging
 import os
+import re
 import shutil
 import time
 from datetime import timedelta
 
-from pyrogram import Client, enums
-from pyrogram.errors import FloodWait
+from pyrogram import Client, StopTransmission, enums
+from pyrogram.errors import BadRequest, FloodWait, Forbidden, NotAcceptable
+from pyrogram.types import InputMediaAudio, InputMediaDocument, InputMediaVideo
 
 from helper import queue_db as qdb
-from helper.database import find as find_user_settings, find_one
+from helper.database import find_one
+from helper.ffmpeg import ai_rename_file
 from helper.media_tools import clean_metadata, has_av, probe
+from helper.menus import STYLE, esc, keyboard
 from helper.name_cleaner import render_name, safe_name, split_ext
 from helper.pictures import picture_settings, prepare_pictures
 from helper.progress import humanbytes
-from helper.smart_name import file_details, new_caption
+from helper.smart_name import NAME_FORMAT, add_tag, file_details, new_caption, new_name, read_details
 
 log = logging.getLogger("auto")
 
@@ -31,36 +39,45 @@ WORK_ROOT = os.path.join("downloads", "auto")
 BOT_UPLOAD_LIMIT = 2_090_000_000          # bots can't upload more than ~2GB
 PREMIUM_UPLOAD_LIMIT = 4_190_000_000      # Telegram Premium accounts: 4GB
 PROGRESS_SAVE_INTERVAL = 10               # seconds between progress writes to MongoDB
-CATCH_UP_LIMIT = 1000                     # max missed posts fetched per pipeline on start
+READ_SIZE = 100                           # posts read from a source at once
+SETTLE = 2                                # seconds to wait for more posts that come in together
+LOOK_EVERY = 300                          # seconds between looks for posts that Telegram did not announce
+LEFT_LIST = 20                            # forwarded posts in one message to the user ...
+LEFT_MOST = 100                           # ... and in all messages about one look at the source
+VIDEO_EXTS = {".mkv", ".mp4", ".avi", ".mov", ".m4v", ".webm", ".ts", ".m2ts", ".flv", ".wmv", ".mpg", ".mpeg", ".vob", ".3gp"}
 
 _bot: Client = None
 _user: Client = None
-_wake = asyncio.Event()
-_task = None
+_wake = asyncio.Event()     # there is a file to rename
+_posted = asyncio.Event()   # there is something to read in a source channel
+_tasks = []
 _current = {"job": None, "cancel": False}
-_sources = {}   # source chat id -> [pipeline, ...] (enabled pipelines only)
-_dests = set()  # destination chat ids (the manual renamer must ignore posts there)
+_pipes = []     # all pipelines, on or off
+_first = {}     # source chat id -> first new post seen, for pipelines that start with it
+_newest = {}    # source chat id -> newest post seen
 
 
 class PermanentError(Exception):
-    """A failure that retrying won't fix (file too big, message deleted, no rights...)."""
+    """A failure that retrying won't fix (file too big, not enough rights...)."""
+
+
+class Skipped(Exception):
+    """The file is not renamed, and that is fine."""
 
 
 # ------------------------------------------------------------------ pipeline cache
 
 async def reload_sources():
-    global _sources, _dests
-    sources, dests = {}, set()
-    for p in await qdb.list_pipelines():
-        dests.add(p["dest_id"])
-        if p.get("enabled", True):
-            sources.setdefault(p["source_id"], []).append(p)
-    _sources, _dests = sources, dests
+    global _pipes
+    _pipes = await qdb.list_pipelines()
+    for seen in (_first, _newest):  # these numbers go stale when nobody watches the channel any more
+        for chat_id in set(seen) - {p["source_id"] for p in _pipes}:
+            del seen[chat_id]
 
 
 def is_pipeline_chat(chat_id):
-    """True for any source or destination channel of a pipeline (enabled or not)."""
-    return chat_id in _sources or chat_id in _dests
+    """True for every channel of a pipeline, on or off. The manual renamer must ignore posts there."""
+    return any(chat_id in (p["source_id"], p["dest_id"], p["backup_id"]) for p in _pipes)
 
 
 def client_for(kind):
@@ -71,85 +88,269 @@ def media_of(message):
     return message.video or message.document or message.audio
 
 
-# ------------------------------------------------------------------ listener
-
-async def handle_post(message, client_kind):
-    """Called for every new channel post seen by the bot or the premium account."""
-    pipes = [p for p in _sources.get(message.chat.id, []) if p.get("client") == client_kind]
-    media = media_of(message)
-    if not pipes or not media:
-        return False
-    for p in pipes:
-        job = await qdb.enqueue(p, message, media)
-        if job:
-            log.info("Queued job #%s (%s) from pipeline #%s", job["jid"], job["file_name"], p["pid"])
-    _wake.set()
-    return True
+def pipe_title(p):
+    return f"{p['source_title']} → {p['dest_title']}" if p["mode"] == "dest" else f"{p['source_title']} ♻️"
 
 
-async def catch_up():
-    """Queue posts that arrived while the bot was offline (premium-account pipelines only:
-    bots are not allowed to read channel history)."""
-    if not _user:
+async def tell(owner_id, text, *rows):
+    try:
+        await _bot.send_message(owner_id, text, reply_markup=keyboard(*rows), **STYLE)
+    except Exception as e:
+        log.warning("Could not message %s: %s", owner_id, e)
+
+
+# ------------------------------------------------------------------ rights
+
+async def missing_rights(p):
+    """What the pipeline's account can't do in its channels, in words for the user. Empty when all is fine."""
+    if p["client"] == "user" and not _user:
+        return ["your premium account is not connected (STRING_SESSION)"]
+    source = []
+    if p["mode"] == "replace":
+        source.append(("can_edit_messages", "Edit messages"))
+    elif p["delete_source"]:
+        source.append(("can_delete_messages", "Delete messages"))
+    post = [("can_post_messages", "Post messages")]
+    channels = [(p["source_id"], p["source_title"], source)]
+    if p["mode"] == "dest":
+        channels.append((p["dest_id"], p["dest_title"], post))
+    if p["backup_id"]:
+        channels.append((p["backup_id"], p["backup_title"], post))
+
+    missing = []
+    for chat_id, title, rights in channels:
+        try:
+            me = await client_for(p["client"]).get_chat_member(chat_id, "me")
+        except (BadRequest, Forbidden, NotAcceptable, KeyError, ValueError):
+            missing.append(f"{title}: add it to the channel")
+            continue
+        if me.status == enums.ChatMemberStatus.OWNER:
+            continue
+        if me.status == enums.ChatMemberStatus.ADMINISTRATOR:
+            missing += [f"{title}: {words}" for right, words in rights if not getattr(me.privileges, right, False)]
+        elif p["client"] == "bot" or rights:  # a bot only gets a channel's posts as an admin
+            missing.append(f"{title}: make it an admin" + "".join(f" with '{words}'" for _, words in rights))
+        elif me.status in (enums.ChatMemberStatus.LEFT, enums.ChatMemberStatus.BANNED):
+            missing.append(f"{title}: add it to the channel")
+    return missing
+
+
+async def _paused_without_rights(p):
+    """After an error: if the account lost its rights, switch the pipeline off instead of failing every file."""
+    try:
+        missing = await missing_rights(p)
+    except Exception:
+        return False  # for example, no connection
+    if missing:
+        await qdb.update_pipeline(p["pid"], enabled=False)
+        await reload_sources()
+        await tell(p["owner_id"], f"⏸ <b>Auto Rename #{p['pid']} is off now</b>\n{esc(pipe_title(p))}\n\n<b>"
+                                  f"{'Your premium account' if p['client'] == 'user' else 'This bot'} needs:</b>\n"
+                   + "\n".join(f"• {esc(m)}" for m in missing) + "\n\nNo file is lost. Give the rights back, then press Start.",
+                   [("⚡ Open", f"ar:open:{p['pid']}")])
+    return bool(missing)
+
+
+# ------------------------------------------------------------------ reading the sources
+
+async def handle_post(message):
+    """Called for every new file in a channel that the bot or the premium account can see."""
+    chat_id = message.chat.id
+    if any(p["source_id"] == chat_id for p in _pipes):
+        _first[chat_id] = min(_first.get(chat_id, message.id), message.id)
+        _newest[chat_id] = max(_newest.get(chat_id, 0), message.id)
+        _posted.set()
+
+
+async def newest_post(kind, chat_id):
+    """The number of a channel's newest post, or None. Bots may not ask for it, they only know the posts they saw."""
+    if kind == "user":
+        async for message in _user.get_chat_history(chat_id, limit=1):
+            return message.id
         return 0
-    total = 0
-    for pipes in list(_sources.values()):
-        for p in pipes:
-            if p.get("client") != "user" or not p.get("last_msg_id"):
-                continue
+    return _newest.get(chat_id)
+
+
+def look():
+    """Read the sources now."""
+    _posted.set()
+
+
+async def _read_loop():
+    while True:
+        _posted.clear()
+        for pid in [p["pid"] for p in _pipes]:
             try:
-                async for msg in _user.get_chat_history(p["source_id"], limit=CATCH_UP_LIMIT,
-                                                        min_id=p["last_msg_id"] + 1, reverse=True):
-                    media = media_of(msg)
-                    if media and await qdb.enqueue(p, msg, media):
-                        total += 1
-            except Exception as e:
-                log.warning("Catch-up failed for pipeline #%s: %s", p["pid"], e)
-    if total:
-        log.info("Catch-up queued %s missed post(s)", total)
-        _wake.set()
-    return total
+                await _read_safely(pid)
+            except Exception:
+                log.exception("Reader loop error")  # for example, no database: the next look tries again
+        try:
+            await asyncio.wait_for(_posted.wait(), LOOK_EVERY)
+            await asyncio.sleep(SETTLE)
+        except asyncio.TimeoutError:
+            pass
 
 
-async def backfill(pipeline, from_id, to_id, limit=2000):
-    """Queue older posts with message ids from_id..to_id (needs the premium account)."""
-    if pipeline.get("client") != "user" or not _user:
-        raise PermanentError("Backfill needs the premium account (STRING_SESSION); bots can't read channel history.")
-    count = 0
-    async for msg in _user.get_chat_history(pipeline["source_id"], limit=limit, min_id=from_id, max_id=to_id, reverse=True):
-        media = media_of(msg)
-        if media and await qdb.enqueue(pipeline, msg, media):
-            count += 1
-    _wake.set()
+async def _read_safely(pid):
+    try:
+        await read_source(pid)
+    except FloodWait as e:
+        await asyncio.sleep(e.value + 2)
+        _posted.set()
+    except Exception as e:
+        log.warning("Reading the source of #%s failed: %s", pid, e)
+        p = _pipe(pid)
+        if p and p["enabled"]:
+            await _paused_without_rights(p)
+
+
+def _pipe(pid):
+    return next((p for p in _pipes if p["pid"] == pid), None)
+
+
+async def read_source(pid):
+    """Put the posts after the last read one in the queue, in the order of the channel."""
+    p = _pipe(pid)
+    if not p:
+        return
+    source, last = p["source_id"], p["last_msg_id"]
+    if last is None:
+        if source not in _first:
+            return  # it starts with the first new post
+        last = _first[source] - 1
+        await qdb.set_last_read(p["_id"], last)
+        p["last_msg_id"] = last
+    if not p["enabled"]:
+        return
+    newest = max(_newest.get(source, 0), (await newest_post("user", source)) if p["client"] == "user" else 0)
+    left = []
+    try:
+        while p and p["enabled"]:
+            posts = await _posts(p, range(last + 1, last + 1 + READ_SIZE))
+            if not posts and last + READ_SIZE >= newest:
+                break
+            await _enqueue(p, posts, left)
+            last = posts[-1].id if posts else last + READ_SIZE  # numbers without a post are deleted posts
+            await qdb.set_last_read(p["_id"], last)
+            p = _pipe(pid)  # it may be changed, off or deleted by now
+            if p:
+                p["last_msg_id"] = last
+    finally:
+        await _tell_left(pid, left)
+
+
+async def backfill(pipeline, from_id, to_id):
+    """Queue the older posts with the numbers from_id to to_id. Returns how many files that are."""
+    count, left = 0, []
+    for start in range(from_id, to_id + 1, READ_SIZE):
+        posts = await _posts(pipeline, range(start, min(start + READ_SIZE, to_id + 1)))
+        count += await _enqueue(pipeline, posts, left)
+    await _tell_left(pipeline["pid"], left)
     return count
 
 
-async def warm_peers(client):
-    """Session strings start with an empty peer cache; walking the dialogs fills it so
-    get_messages() on channel ids works after a restart."""
-    try:
-        async for _ in client.get_dialogs():
-            pass
-    except Exception as e:
-        log.warning("Could not load dialogs: %s", e)
+async def _posts(p, numbers):
+    """The source's posts with these numbers, without the deleted ones."""
+    client, found = client_for(p["client"]), {}
+    for attempt in range(2):
+        wanted = [n for n in numbers if n not in found]
+        messages = await _with_floodwait(lambda: client.get_messages(p["source_id"], wanted, replies=0))
+        found.update((m.id, m) for m in messages if not m.empty)
+        newest = found.get(max(found, default=None))
+        # A number that is missing below a brand new post may just not be visible yet: look once more
+        if attempt or not newest or time.time() - newest.date.timestamp() > 30 or all(n in found for n in numbers if n < newest.id):
+            break
+        await asyncio.sleep(3)
+    return [found[n] for n in sorted(found)]
+
+
+async def _enqueue(p, posts, left):
+    """Queue the files that match the pipeline's rules. Forwarded ones that can't be replaced go to the left list."""
+    count = 0
+    for message in posts:
+        if not media_of(message) or why_not(p, message):
+            continue
+        forwarded = p["mode"] == "replace" and message.forward_origin
+        if await qdb.enqueue(p, message, media_of(message), "left" if forwarded else "queued"):
+            if forwarded:
+                left.append(message)
+            else:
+                count += 1
+    if count:
+        _wake.set()
+    return count
+
+
+async def _tell_left(pid, messages):
+    p = _pipe(pid)
+    listed = messages[:LEFT_MOST] if p else []
+    for start in range(0, len(listed), LEFT_LIST):
+        part = listed[start:start + LEFT_LIST]
+        more = len(messages) - LEFT_MOST if start + LEFT_LIST >= LEFT_MOST else 0
+        await tell(p["owner_id"], f"↩️ <b>{len(messages)} forwarded file(s) left alone</b> · Auto Rename #{pid}\n"
+                   f"Telegram doesn't allow replacing the file of a forwarded post.\n\n" + "\n".join(
+                       f"• <a href=\"{m.link}\">{esc(media_of(m).file_name or f'Post {m.id}', 90)}</a>"
+                       f" · {humanbytes(media_of(m).file_size)}" for m in part) + (f"\n…and {more} more" if more > 0 else ""))
+        await asyncio.sleep(1)
+
+
+# ------------------------------------------------------------------ which files
+
+def _words(text):
+    """ "Dark.S02-HDTC" -> " dark s02 hdtc ": every word stands between two spaces."""
+    return " " + re.sub(r"[\W_]+", " ", text.lower()).strip() + " "
+
+
+def _is_video(message):
+    media = media_of(message)
+    return bool(message.video) or (media.mime_type or "").startswith("video/") or split_ext(media.file_name)[1] in VIDEO_EXTS
+
+
+def why_not(p, message):
+    """Why the pipeline's rules leave this file out, or None. Words count whole: "TC" is not in "Watch"."""
+    media = media_of(message)
+    size, text = media.file_size or 0, _words(f"{media.file_name or ''} {message.caption or ''}")
+    if p["videos_only"] and not _is_video(message):
+        return "not a video"
+    if size < p["min_size"]:
+        return "too small"
+    if p["max_size"] and size > p["max_size"]:
+        return "too large"
+    skip = next((word for word in p["skip_words"] if _words(word) in text), None)
+    if skip:
+        return f"has the word {skip}"
+    if p["only_words"] and not any(_words(word) in text for word in p["only_words"]):
+        return "has none of your words"
+
+
+async def next_posts(p, limit=5):
+    """The files this pipeline does next, or else the last ones of its source."""
+    waiting = await qdb.find_jobs("queued", limit, pid=p["pid"])
+    if waiting:
+        return await _posts(p, [job["src_msg_id"] for job in waiting])
+    last = p["last_msg_id"]
+    if last is None:  # it starts with the next new post
+        last = await newest_post(p["client"], p["source_id"]) or p.get("seen_id")
+        if not last:
+            return []
+    after = [m for m in await _posts(p, range(last + 1, last + 1 + READ_SIZE)) if media_of(m)]
+    if after or not last:
+        return after[:limit]
+    return [m for m in await _posts(p, range(max(1, last + 1 - READ_SIZE), last + 1)) if media_of(m)][-limit:]
 
 
 # ------------------------------------------------------------------ worker control
 
 def start(bot, user=None):
-    global _bot, _user, _task
+    global _bot, _user
     _bot, _user = bot, user
-    _task = asyncio.create_task(_run(), name="auto-worker")
-    return _task
+    _tasks.append(asyncio.create_task(_run(), name="auto-worker"))
 
 
 async def stop():
-    if _task:
-        _task.cancel()
-        try:
-            await _task
-        except (asyncio.CancelledError, Exception):
-            pass
+    for task in _tasks:
+        task.cancel()
+    await asyncio.gather(*_tasks, return_exceptions=True)
 
 
 def current_job():
@@ -167,15 +368,26 @@ def wake():
     _wake.set()
 
 
+async def _warm_peers(client):
+    """Session strings start with an empty peer cache; walking the dialogs fills it so
+    get_messages() on channel ids works after a restart."""
+    try:
+        async for _ in client.get_dialogs():
+            pass
+    except Exception as e:
+        log.warning("Could not load dialogs: %s", e)
+
+
 async def _run():
     await qdb.ensure_indexes()
+    await qdb.upgrade_old_pipelines()
     await reload_sources()
     if _user:
-        await warm_peers(_user)
+        await _warm_peers(_user)
     reset = await qdb.reset_interrupted()
     if reset:
         log.info("Re-queued %s job(s) interrupted by the last shutdown", reset)
-    await catch_up()
+    _tasks.append(asyncio.create_task(_read_loop(), name="auto-reader"))
     log.info("Auto worker started")
     while True:
         try:
@@ -210,42 +422,40 @@ async def _process_safely(job):
     except FloodWait as e:
         log.warning("FloodWait %ss on job #%s, will resume", e.value, job["jid"])
         await qdb.requeue(job["_id"], delay_seconds=e.value + 5)
-    except _Cancelled:
-        await qdb.mark(job["_id"], "skipped", "cancelled by /skip")
-    except PermanentError as e:
-        await qdb.fail(job, str(e), retry=False)
-        await _notify_failure(job, str(e))
+    except Skipped as e:
+        await qdb.mark(job["_id"], "skipped", str(e))
     except asyncio.CancelledError:
         # Shutting down: leave the job "running"; it is re-queued on the next start.
         raise
     except Exception as e:
-        log.exception("Job #%s failed", job["jid"])
-        if await qdb.fail(job, f"{type(e).__name__}: {e}"):
-            await _notify_failure(job, f"{type(e).__name__}: {e}")
+        final = isinstance(e, PermanentError)
+        error = str(e) if final else f"{type(e).__name__}: {e}"
+        if not final:
+            log.exception("Job #%s failed", job["jid"])
+        pipe = await qdb.get_pipeline(job["pid"])
+        if pipe and await _paused_without_rights(pipe):
+            await qdb.requeue(job["_id"])
+        elif await qdb.fail(job, error, retry=not final):
+            await _notify_failure(job, error)
     finally:
         _current["job"], _current["cancel"] = None, False
         shutil.rmtree(workdir, ignore_errors=True)
 
 
-class _Cancelled(Exception):
-    pass
-
-
 def _check_cancel():
     if _current["cancel"]:
-        raise _Cancelled()
+        raise Skipped("cancelled by /skip")
+
+
+def post_link(job):
+    return f"https://t.me/c/{str(job['src_chat']).removeprefix('-100')}/{job['src_msg_id']}"
 
 
 async def _notify_failure(job, error):
-    try:
-        await _bot.send_message(
-            job["owner_id"],
-            f"❌ <b>Auto rename failed</b> (job #{job['jid']}, pipeline #{job['pid']})\n"
-            f"<b>File:</b> <code>{job.get('file_name') or '?'}</code>\n<b>Error:</b> <code>{error[:500]}</code>\n\n"
-            f"Retry with /retry {job['jid']}",
-        )
-    except Exception:
-        pass
+    await tell(job["owner_id"], f"❌ <b>A file was not renamed</b> · Auto Rename #{job['pid']}\n\n"
+               f"<b>File:</b> <a href=\"{post_link(job)}\">{esc(job.get('file_name') or 'this post')}</a>\n"
+               f"<b>Error:</b> <code>{esc(error)}</code>\n\nThe next files go on.",
+               [("🔁 Try again", f"q:again:{job['jid']}"), ("📋 Queue", "q:show")])
 
 
 # ------------------------------------------------------------------ the actual job
@@ -264,7 +474,7 @@ def _progress_cb(job, stage, client):
 
 
 async def _with_floodwait(make_call, retries=3):
-    """Run an upload/download call, waiting out FloodWaits instead of failing the job."""
+    """Run a call, waiting out FloodWaits instead of failing the job."""
     for attempt in range(retries):
         try:
             return await make_call()
@@ -274,23 +484,51 @@ async def _with_floodwait(make_call, retries=3):
             await asyncio.sleep(e.value + 2)
 
 
+async def file_name_for(pipe, owner, original, caption, path=None):
+    """The new name of a file. Without its path only the old name and the caption are read, for a preview."""
+    if pipe["rename_mode"] == "keep":
+        name = safe_name(original)
+    elif pipe["rename_mode"] == "clean":
+        name = render_name(pipe["rename_template"], original)
+    else:
+        template = pipe["name_format"] or owner.get("name_format") or NAME_FORMAT
+        ext = split_ext(original)[1]
+        if path:
+            name = await ai_rename_file(path, original, caption, template, pipe["ai_listen"])
+        else:
+            name = new_name(template, read_details(original, caption), ext) if ext in VIDEO_EXTS else render_name("{name}", original)
+    return add_tag(name, owner_tag(pipe, owner))
+
+
+def owner_tag(pipe, owner):
+    return owner.get("name_tag") if pipe["name_tag"] is None else pipe["name_tag"]
+
+
 async def _process(job, workdir):
     pipe = await qdb.get_pipeline(job["pid"])
     if not pipe:
-        raise PermanentError("Pipeline was deleted")
+        raise Skipped("deleted in Auto Rename")
     client = client_for(pipe["client"])
     if pipe["client"] == "user" and not _user:
-        raise PermanentError("This pipeline uses the premium account, but STRING_SESSION is not set")
+        raise PermanentError("This needs the premium account, but STRING_SESSION is not set")
 
     msg = await client.get_messages(job["src_chat"], job["src_msg_id"])
     media = media_of(msg) if msg and not getattr(msg, "empty", False) else None
     if not media:
-        raise PermanentError("Source post was deleted or has no file")
+        raise Skipped("the source post was deleted")
+    replace = pipe["mode"] == "replace"
+    # The settings may have changed since the file was queued
+    reason = why_not(pipe, msg)
+    if reason:
+        raise Skipped(reason)
+    if replace and msg.forward_origin:
+        await qdb.mark(job["_id"], "left")
+        return await _tell_left(pipe["pid"], [msg])
 
     size = media.file_size or 0
     limit = PREMIUM_UPLOAD_LIMIT if client is _user else BOT_UPLOAD_LIMIT
     if size > limit:
-        raise PermanentError(f"File is {humanbytes(size)}; this pipeline's account can upload at most {humanbytes(limit)}")
+        raise PermanentError(f"File is {humanbytes(size)}; this account can upload at most {humanbytes(limit)}")
 
     os.makedirs(workdir, exist_ok=True)
     need = int(size * 2.2) + 300 * 1024 * 1024  # original + cleaned copy + headroom
@@ -298,7 +536,18 @@ async def _process(job, workdir):
     if free < need:
         raise RuntimeError(f"Not enough disk space: need {humanbytes(need)}, free {humanbytes(free)}")
 
-    # 1. Download
+    # 1. Backup, before the original is replaced or deleted
+    if pipe["backup_id"] and (replace or pipe["delete_source"]) and not job.get("backed_up"):
+        try:
+            await _with_floodwait(lambda: client.forward_messages(
+                pipe["backup_id"], msg.chat.id, msg.id, hide_sender_name=True))
+        except FloodWait:
+            raise
+        except Exception as e:
+            raise RuntimeError(f"The backup failed, so the file was not touched. {e}")
+        await qdb.set_stage(job["_id"], "backed up", backed_up=True)
+
+    # 2. Download
     _check_cancel()
     await qdb.set_stage(job["_id"], "downloading", 0)
     # The sender's file name must not choose the path. A file without a name gets a safe one from the library.
@@ -310,25 +559,21 @@ async def _process(job, workdir):
     if not path or not os.path.exists(path):
         raise RuntimeError("Download failed")
 
-    # 2. Name
+    # 3. Name
+    await qdb.set_stage(job["_id"], "making the new name")
+    owner = await asyncio.to_thread(find_one, pipe["owner_id"]) or {}
     original = sender_name or os.path.basename(path)
-    fallback_ext = split_ext(os.path.basename(path))[1] or (".mp4" if msg.video else "")
-    if pipe.get("rename_mode") == "keep":
-        new_name = safe_name(original if split_ext(original)[1] else original + fallback_ext)
-    else:
-        new_name = render_name(pipe.get("rename_template") or "{name}", original, fallback_ext)
-
-    # 3. Owner settings (caption / metadata text from the existing per-user commands)
-    owner = await asyncio.to_thread(find_user_settings, pipe["owner_id"]) or [None, None, False, None]
-    _, owner_caption, _, owner_meta = owner
-    tag_text = pipe.get("metadata_text") if pipe.get("metadata_text") is not None else (owner_meta or "")
+    if not split_ext(original)[1]:
+        original += split_ext(os.path.basename(path))[1] or (".mp4" if msg.video else "")
+    new_filename = await file_name_for(pipe, owner, original, msg.caption, path)
 
     # 4. Metadata: wipe everything old, write ours (stream copy, no re-encode)
     await qdb.set_stage(job["_id"], "cleaning metadata")
+    tag_text = pipe["metadata_text"] if pipe["metadata_text"] is not None else (owner.get("metadata_code") or "")
     info = await probe(path)
     out_dir = os.path.join(workdir, "out")
     os.makedirs(out_dir, exist_ok=True)
-    final_path = os.path.join(out_dir, new_name)
+    final_path = os.path.join(out_dir, new_filename)
     warning = None
     if has_av(info) and await clean_metadata(path, final_path, tag_text, info):
         os.remove(path)  # free the space early
@@ -339,60 +584,66 @@ async def _process(job, workdir):
     _check_cancel()
 
     # 5. Thumbnail and cover, with the owner's settings and watermark
-    settings = picture_settings(await asyncio.to_thread(find_one, pipe["owner_id"]))
-    thumb, cover = await prepare_pictures(client, media, final_path, settings, workdir, _bot)
+    thumb, cover = await prepare_pictures(client, media, final_path, picture_settings(owner), workdir, _bot)
 
     # 6. Caption
-    template = pipe.get("caption_template") or owner_caption
+    template = pipe["caption_template"] or owner.get("caption")
     if template:
         caption = new_caption(template, {
-            **file_details(new_name, sender_name, msg.caption, info),
-            "filename": new_name, "filesize": humanbytes(size),
+            **file_details(new_filename.removeprefix(owner_tag(pipe, owner) or ""), sender_name, msg.caption, info),
+            "filename": new_filename, "filesize": humanbytes(size),
             "duration": str(timedelta(seconds=info["duration"])) if info["duration"] else ""})
     else:
-        caption = f"**{new_name}**"
+        caption = f"**{new_filename}**"
     caption = caption[:1024]
 
-    # 7. Upload straight to the destination channel
-    upload_as = pipe.get("upload_as", "auto")
+    # 7. Upload to the destination channel, or into the source post
+    kind = pipe["upload_as"]
     has_video = any(s["type"] == "video" for s in info["streams"])
     has_audio = any(s["type"] == "audio" for s in info["streams"])
-    if upload_as == "auto":
-        upload_as = "video" if has_video else ("audio" if has_audio else "document")
-    progress = _progress_cb(job, "uploading", client)
+    if replace and msg.media_group_id:  # the files of an album must stay what they are
+        kind = "video" if msg.video else "audio" if msg.audio else "document"
+    elif kind == "auto":
+        kind = "video" if has_video else ("audio" if has_audio else "document")
     await qdb.set_stage(job["_id"], "uploading", 0)
-    if upload_as == "video":
-        sent = await _with_floodwait(lambda: client.send_video(
-            pipe["dest_id"], video=final_path, file_name=new_name, caption=caption, thumb=thumb,
-            video_cover=cover, duration=info["duration"], width=info["width"], height=info["height"],
-            supports_streaming=True, progress=progress))
-    elif upload_as == "audio":
-        sent = await _with_floodwait(lambda: client.send_audio(
-            pipe["dest_id"], audio=final_path, file_name=new_name, caption=caption, thumb=thumb,
-            duration=info["duration"], progress=progress))
-    else:
-        sent = await _with_floodwait(lambda: client.send_document(
-            pipe["dest_id"], document=final_path, file_name=new_name, caption=caption, thumb=thumb,
-            force_document=True, progress=progress))
-    _check_cancel()
+    file = {"file_name": new_filename, "caption": caption, "thumb": thumb}
+    if kind != "document":
+        file["duration"] = info["duration"]
+    if kind == "video":
+        file.update(video_cover=cover, width=info["width"], height=info["height"], supports_streaming=True)
+    upload = _replace if replace else _send
+    sent = await _with_floodwait(lambda: upload(
+        client, msg, pipe["dest_id"], kind, final_path, file, _progress_cb(job, "uploading", client)))
     if not sent:
+        _check_cancel()
         raise RuntimeError("Upload failed")
-    await qdb.finish(job["_id"], sent.id, new_name, warning)
-    log.info("Job #%s done -> %s", job["jid"], new_name)
+    await qdb.finish(job["_id"], sent.id, new_filename, warning)
+    log.info("Job #%s done -> %s", job["jid"], new_filename)
+
+    # 8. The source post
+    if pipe["delete_source"] and not replace:
+        try:
+            deleted = await _with_floodwait(lambda: client.delete_messages(msg.chat.id, msg.id))
+        except Exception as e:
+            log.warning("Could not delete the source post of job #%s: %s", job["jid"], e)
+            deleted = 0
+        if not deleted:
+            await tell(pipe["owner_id"], f"⚠️ <b>Renamed, but I couldn't delete the source post</b> · Auto Rename #{pipe['pid']}\n\n"
+                                         f"<a href=\"{msg.link}\">{esc(original)}</a>")
 
 
-# ------------------------------------------------------------------ permission checks for /newpipe
-
-async def can_read(client, chat_id, is_bot):
-    """Bots only receive channel posts as admins; a user account just needs to be a member."""
-    me = await client.get_chat_member(chat_id, "me")
-    if is_bot:
-        return me.status in (enums.ChatMemberStatus.ADMINISTRATOR, enums.ChatMemberStatus.OWNER)
-    return me.status not in (enums.ChatMemberStatus.LEFT, enums.ChatMemberStatus.BANNED)
+async def _send(client, _, dest_id, kind, path, file, progress):
+    if kind == "document":
+        file = {**file, "force_document": True}
+    return await getattr(client, f"send_{kind}")(dest_id, path, progress=progress, **file)
 
 
-async def can_post(client, chat_id):
-    me = await client.get_chat_member(chat_id, "me")
-    if me.status == enums.ChatMemberStatus.OWNER:
-        return True
-    return me.status == enums.ChatMemberStatus.ADMINISTRATOR and bool(me.privileges and me.privileges.can_post_messages)
+async def _replace(client, msg, _, kind, path, file, progress):
+    """Change the file of the source post. The post keeps its place and its link."""
+    media = {"video": InputMediaVideo, "audio": InputMediaAudio, "document": InputMediaDocument}[kind](path, **file)
+    media.write = functools.partial(media.write, progress=progress)  # edit_message_media() itself shows no progress
+    try:
+        return await client.edit_message_media(
+            msg.chat.id, msg.id, media, reply_markup=msg.reply_markup if client is _bot else None)
+    except StopTransmission:
+        return None  # skipped by the user; send_video() and the others return None too

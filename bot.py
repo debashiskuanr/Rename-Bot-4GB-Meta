@@ -33,8 +33,8 @@ async def notify_admins():
         logging.error(f"Failed to send startup message to admin {ADMIN}: {e}")
 
 async def _premium_channel_post(client, message):
-    """New posts in channels the premium account can see -> auto pipeline queue."""
-    await auto_worker.handle_post(message, "user")
+    """New posts in channels the premium account can see -> Auto Rename."""
+    await auto_worker.handle_post(message)
 
 
 async def main():
@@ -62,7 +62,7 @@ async def main():
         # 3. Start the internal web server for FFmpeg streaming
         await start_web_server(bot)
 
-        # 4. Auto pipeline worker (MongoDB queue, one file at a time)
+        # 4. Auto Rename worker (MongoDB queue, one file at a time)
         auto_worker.start(bot, premium)
 
         # Command menus: users see user commands, admins see admin ones too

@@ -2,7 +2,6 @@
 """Settings with buttons: thumbnail, watermark, file name, caption and metadata.
 Also passes on the answers to menu questions."""
 import asyncio
-import re
 
 from pyrogram import Client, StopPropagation, filters
 
@@ -11,7 +10,8 @@ from helper.database import addcaption, delcaption, delthumb, find_one, insert, 
 from helper.menus import STYLE, ask, esc, keyboard, show, waiting
 from helper.pictures import (WM_COLORS, WM_MAX_LENGTH, WM_MAX_LINES, WM_PLACES, WM_SIZES, WM_STRENGTHS,
                              picture_settings, sample_picture, undrawable)
-from helper.smart_name import CAPTION_FIELDS, DOT_FORMAT, FIELDS, NAME_FORMAT, add_tag, field_list, new_caption, new_name
+from helper.smart_name import (CAPTION_FIELDS, DOT_FORMAT, NAME_FORMAT, clean_tag, example_name, format_error,
+                               new_caption)
 from script import script
 
 
@@ -85,9 +85,7 @@ def filename_page(user_id):
     user = _user(user_id)
     form, tag = user.get("name_format") or NAME_FORMAT, user.get("name_tag")
     own = form not in (NAME_FORMAT, DOT_FORMAT)
-    known = FIELDS if own else {**FIELDS, **dict.fromkeys(("year", "edition", "pack", "video", "dub"), "")}  # a usual file
-    example = add_tag(new_name(form, known, ".mkv"), tag)
-    text = f"<b>📁 File name</b>\n\n<b>AI rename writes names like this:</b>\n<code>{esc(example)}</code>\n\n"
+    text = f"<b>📁 File name</b>\n\n<b>AI rename writes names like this:</b>\n<code>{esc(example_name(form, tag))}</code>\n\n"
     if own:
         text += f"<b>Your format:</b>\n<code>{esc(form)}</code>\n\n"
     text += f"<b>Your tag, in front of every new name:</b> {f'<code>{esc(tag)}</code>' if tag else 'off'}"
@@ -259,18 +257,14 @@ async def ask_format(bot, query):
 
     async def save(bot, message):
         form = " ".join(message.text.split())
-        unknown = [word for word in re.findall(r"\{(.*?)\}", form) if word not in FIELDS]
-        if unknown or "{title}" not in form:
-            error = f"I don't know {esc(', '.join(f'{{{word}}}' for word in unknown))}." if unknown else "The format needs {title}."
-            return f"❌ {error}", keyboard([("🔁 Try Again", "name_format"), ("🔙 File name", "filename")])
+        error = format_error(form)
+        if error:
+            return f"❌ {esc(error)}", keyboard([("🔁 Try Again", "name_format"), ("🔙 File name", "filename")])
         setname(message.from_user.id, name_format=form)
         text, buttons = filename_page(message.from_user.id)
         return "✅ Saved\n\n" + text, buttons
 
-    await ask(query, "<b>📁 My format</b>\n\nSend me how the AI should write new names. It can use these words:\n\n"
-                     f"{field_list(FIELDS)}\n\nWhat is not known for a file is left out, together with its ( ) or [ ] and the text in them. "
-                     "The extension is added automatically.\n\n"
-                     "<b>Example:</b>\n<code>{title} ({year}) {se} [{quality} {languages}]</code>", save, "filename")
+    await ask(query, script.FORMAT_TXT, save, "filename")
 
 
 @Client.on_callback_query(filters.regex("^name_tag$"))
@@ -278,16 +272,14 @@ async def ask_tag(bot, query):
     await query.answer()
 
     async def save(bot, message):
-        tag = " ".join(re.sub(r'[<>:"/\\|?*]', " ", message.text).split())
-        if not tag or len(tag) > 40:
-            return ("❌ Send a tag of 1 to 40 characters, without &lt; &gt; : \" / \\ | ? *",
-                    keyboard([("🔁 Try Again", "name_tag"), ("🔙 File name", "filename")]))
+        tag = clean_tag(message.text)
+        if not tag:
+            return script.TAG_ERROR, keyboard([("🔁 Try Again", "name_tag"), ("🔙 File name", "filename")])
         setname(message.from_user.id, name_tag=tag)
         text, buttons = filename_page(message.from_user.id)
         return "✅ Saved\n\n" + text, buttons
 
-    await ask(query, "<b>🏷 Tag</b>\n\nSend me the text to put in front of every new file name.\n\n"
-                     "<b>Example:</b> <code>[TG @MyChannel]</code>", save, "filename")
+    await ask(query, script.TAG_TXT, save, "filename")
 
 
 # ------------------------------------------------------------------ caption and metadata

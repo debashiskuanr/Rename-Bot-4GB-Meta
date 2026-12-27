@@ -9,7 +9,7 @@ from helper.progress import humanbytes
 
 
 ADMIN_PAGE = ("<b>🔐 Admin Panel</b>", keyboard(
-    [("🔄 Pipelines", "pipes"), ("📋 Queue", "q:show")],
+    [("⚡ Auto Rename", "ar"), ("📋 Queue", "q:show")],
     [("👥 Stats", "users"), ("💎 Manage User", "user_ask")],
     [("📢 Broadcast", "bc_ask"), ("🔁 Restart", "restart_ask")],
     [("🏠 Home", "home")],

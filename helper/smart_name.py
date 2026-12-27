@@ -412,6 +412,28 @@ def add_tag(file_name, tag):
     return _fit(tag + ("." if "." in base and " " not in base else " ") + base, ext)
 
 
+def clean_tag(text):
+    """A user's tag as it can stand in a file name. Empty when there is none or it is too long."""
+    tag = " ".join(re.sub(r'[<>:"/\\|?*]', " ", text).split())
+    return tag if len(tag) <= 40 else ""
+
+
+def format_error(template):
+    """What is wrong with a user's name format, or None."""
+    unknown = [word for word in re.findall(r"\{(.*?)\}", template) if word not in FIELDS]
+    if unknown:
+        return f"I don't know {', '.join(f'{{{word}}}' for word in unknown)}."
+    return None if "{title}" in template else "The format needs {title}."
+
+
+def example_name(template, tag):
+    """How a file is named with this format and tag, for the settings pages."""
+    known = FIELDS
+    if template in (NAME_FORMAT, DOT_FORMAT):  # a usual file does not have all of it
+        known = {**FIELDS, **dict.fromkeys(("year", "edition", "pack", "video", "dub"), "")}
+    return add_tag(new_name(template, known, ".mkv"), tag)
+
+
 def new_caption(template, values):
     """The user's caption. A part in [ ] is left out, with its text, when a word in it is not known: "[🎬 Season {season}]".
     [[ ]] does the same and shows real brackets: "[[{quality}]]" -> "[1080p]".

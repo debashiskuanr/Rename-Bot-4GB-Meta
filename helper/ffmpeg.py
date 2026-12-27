@@ -34,16 +34,16 @@ async def add_metadata(input_path, output_path, metadata, ms):
     return None
 
 
-async def ai_rename_file(file_path, file_name, caption, template):
+async def ai_rename_file(file_path, file_name, caption, template, listen=True):
     """A clean name made from the old name, the caption and the file itself.
-    The AI listens only when none of them tells the language."""
+    The AI listens only when none of them tells the language (and listen is on)."""
     info = await probe(file_path)
     ext = split_ext(file_name)[1] or ".mkv"
     kinds = [s["type"] for s in info["streams"]]
-    if "audio" in kinds and "video" not in kinds:  # music
+    if "video" not in kinds:  # music, a book, a zip: there is no episode or quality to look for
         return clean_name(file_name)[0] + ext
     details = read_details(file_name, caption, info)
-    if must_listen(details, info):
+    if listen and must_listen(details, info):
         try:
             heard = await ai_detect_languages(file_path, info)
             details = read_details(file_name, caption, info, [h and h[0] for h in heard])

@@ -1,5 +1,5 @@
 # script.py
-from helper.smart_name import CAPTION_FIELDS, field_list
+from helper.smart_name import CAPTION_FIELDS, FIELDS, field_list
 
 
 class script(object):
@@ -28,6 +28,25 @@ For Example :-
 [📀 Quality ➠ : {quality}] [{source}]
 [🔊 Audio ➠ : {languages}]
 [💬 Subtitles ➠ : {subtitles}]</code>"""
+
+    FORMAT_TXT = f"""<b>📁 Name format</b>
+
+Send me how the AI should write new names. It can use these words:
+
+{field_list(FIELDS)}
+
+What is not known for a file is left out, together with its ( ) or [ ] and the text in them. The extension is added automatically.
+
+<b>Example:</b>
+<code>{{title}} ({{year}}) {{se}} [{{quality}} {{languages}}]</code>"""
+
+    TAG_TXT = """<b>🏷 Tag</b>
+
+Send me the text to put in front of every new file name.
+
+<b>Example:</b> <code>[TG @MyChannel]</code>"""
+
+    TAG_ERROR = "❌ Send a tag of 1 to 40 characters, without &lt; &gt; : \" / \\ | ? *"
 
     ABOUT_TXT = """<b>🤖 My Name :</b> {}
 <b>📝 Language :</b> <a href='https://python.org'>Python 3</a>

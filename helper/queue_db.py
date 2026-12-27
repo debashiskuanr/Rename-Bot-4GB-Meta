@@ -1,8 +1,8 @@
 # helper/queue_db.py
-"""Async MongoDB storage for the auto pipeline: pipelines, the job queue and worker state.
+"""Async MongoDB storage for Auto Rename: the user's Auto Rename jobs, the file queue and worker state.
 
 Collections
-- pipelines: one document per source -> destination rule ("pid" is a short number for commands)
+- pipelines: one document per Auto Rename job of a user ("pid" is its short number)
 - jobs:      one document per source file ("jid" is a short number for commands)
 - counters:  auto-increment numbers for pid / jid
 - state:     worker state that must survive restarts (paused flag)
@@ -24,17 +24,29 @@ state = _db["state"]
 MAX_ATTEMPTS = 3
 ACTIVE = ("running",)
 # Statuses a job can be in:
-#   queued -> running -> done | failed | skipped | duplicate
-STATUSES = ("queued", "running", "done", "failed", "skipped", "duplicate")
+#   queued -> running -> done | failed | skipped | duplicate | left (forwarded: its file can't be replaced)
+STATUSES = ("queued", "running", "done", "failed", "skipped", "duplicate", "left")
 
 PIPELINE_DEFAULTS = {
-    "enabled": True,
-    "rename_mode": "clean",          # clean | keep
-    "rename_template": "{name}",     # {name} = cleaned name, {original} = original name
+    "enabled": False,                # the user presses Start after checking the settings
+    "mode": "dest",                  # dest: upload to another channel | replace: change the file in the source post
+    "rename_mode": "smart",          # smart (as AI rename) | clean | keep
+    "name_format": None,             # for smart. None -> the owner's format from Settings
+    "rename_template": "{name}",     # for clean. {name} = cleaned name, {original} = original name
+    "name_tag": None,                # None -> the owner's tag from Settings, "" -> no tag
+    "ai_listen": False,              # may the AI listen when nothing else tells the language?
     "metadata_text": None,           # None -> use the owner's /metadata text
     "caption_template": None,        # None -> use the owner's /set_caption
     "upload_as": "auto",             # auto | video | document
-    "skip_duplicates": True,
+    "videos_only": False,
+    "min_size": 0,                   # bytes, 0 = no limit
+    "max_size": 0,
+    "only_words": [],
+    "skip_words": [],
+    "backup_id": None,               # the original is copied there before it is replaced or deleted
+    "backup_title": None,
+    "delete_source": False,          # for "dest": delete the source post after the upload
+    "skip_duplicates": True,         # for "dest"
 }
 
 
@@ -45,10 +57,18 @@ def now():
 async def ensure_indexes():
     await jobs.create_index([("pipeline_id", ASCENDING), ("src_chat", ASCENDING), ("src_msg_id", ASCENDING)], unique=True)
     await jobs.create_index([("status", ASCENDING), ("created_at", ASCENDING), ("src_msg_id", ASCENDING)])
+    await jobs.create_index([("pipeline_id", ASCENDING), ("status", ASCENDING), ("src_msg_id", ASCENDING)])
     await jobs.create_index([("jid", ASCENDING)], unique=True)
     await jobs.create_index([("pipeline_id", ASCENDING), ("file_unique_id", ASCENDING), ("status", ASCENDING)])
     await pipelines.create_index([("pid", ASCENDING)], unique=True)
     await pipelines.create_index([("source_id", ASCENDING)])
+
+
+async def upgrade_old_pipelines():
+    """Pipelines from before Auto Rename go on as they were: cleaned names, without the tag."""
+    old = {"mode": {"$exists": False}}
+    await pipelines.update_many({**old, "last_msg_id": 0}, {"$set": {"last_msg_id": None}})
+    await pipelines.update_many(old, {"$set": {"mode": "dest", "name_tag": ""}})
 
 
 async def next_number(name):
@@ -60,31 +80,22 @@ async def next_number(name):
 
 # ------------------------------------------------------------------ pipelines
 
-async def create_pipeline(owner_id, name, client_kind, source, dest, last_msg_id=0):
-    doc = dict(PIPELINE_DEFAULTS)
-    doc.update({
-        "pid": await next_number("pipeline"),
-        "owner_id": owner_id,
-        "name": name,
-        "client": client_kind,          # "user" (premium session) or "bot"
-        "source_id": source.id,
-        "source_title": source.title,
-        "dest_id": dest.id,
-        "dest_title": dest.title,
-        "last_msg_id": last_msg_id,     # newest source post seen; used to catch up after downtime
-        "created_at": now(),
-    })
+async def create_pipeline(owner_id, **fields):
+    """fields: client ("user" = premium account, or "bot"), source_id, source_title, mode, dest_id, dest_title,
+    last_msg_id (the last source post that was read; None = start with the first new one)."""
+    doc = {**PIPELINE_DEFAULTS, **fields, "pid": await next_number("pipeline"), "owner_id": owner_id, "created_at": now()}
     await pipelines.insert_one(doc)
     return doc
 
 
 async def get_pipeline(pid):
-    return await pipelines.find_one({"pid": int(pid)})
+    doc = await pipelines.find_one({"pid": int(pid)})
+    return doc and {**PIPELINE_DEFAULTS, **doc}
 
 
 async def list_pipelines(owner_id=None):
     query = {} if owner_id is None else {"owner_id": owner_id}
-    return await pipelines.find(query).sort("pid", ASCENDING).to_list(None)
+    return [{**PIPELINE_DEFAULTS, **doc} for doc in await pipelines.find(query).sort("pid", ASCENDING).to_list(None)]
 
 
 async def update_pipeline(pid, **fields):
@@ -100,16 +111,15 @@ async def delete_pipeline(pid):
     return True
 
 
-async def bump_last_msg_id(pipeline_id, msg_id):
-    await pipelines.update_one({"_id": pipeline_id, "last_msg_id": {"$lt": msg_id}}, {"$set": {"last_msg_id": msg_id}})
+async def set_last_read(pipeline_id, msg_id):
+    await pipelines.update_one({"_id": pipeline_id}, {"$max": {"last_msg_id": msg_id}})
 
 
 # ------------------------------------------------------------------ jobs
 
-async def enqueue(pipeline, message, media):
+async def enqueue(pipeline, message, media, status="queued"):
     """Queue one source post. Returns the job, or None if this post is already queued/processed."""
-    status = "queued"
-    if pipeline.get("skip_duplicates", True) and media.file_unique_id:
+    if pipeline["mode"] == "dest" and pipeline["skip_duplicates"] and media.file_unique_id:
         seen = await jobs.find_one({
             "pipeline_id": pipeline["_id"], "file_unique_id": media.file_unique_id,
             "status": {"$in": ["queued", "running", "done"]},
@@ -134,24 +144,24 @@ async def enqueue(pipeline, message, media):
         await jobs.insert_one(doc)
     except DuplicateKeyError:
         return None
-    await bump_last_msg_id(pipeline["_id"], message.id)
     return doc
 
 
 async def claim_next():
-    """Atomically take the oldest runnable job (source order is kept, so episodes stay in order)."""
-    disabled = [p["_id"] for p in await pipelines.find({"enabled": False}, {"_id": 1}).to_list(None)]
-    query = {
-        "status": "queued",
-        "pipeline_id": {"$nin": disabled},
-        "$or": [{"not_before": {"$exists": False}}, {"not_before": {"$lte": now()}}],
-    }
-    return await jobs.find_one_and_update(
-        query,
-        {"$set": {"status": "running", "stage": "starting", "progress": 0, "started_at": now()}},
-        sort=[("created_at", ASCENDING), ("src_msg_id", ASCENDING)],
-        return_document=ReturnDocument.AFTER,
-    )
+    """Take the next file. The pipelines take turns; in each one the files go by post number, so while a failed
+    file waits for its next try, the ones after it wait too and episodes stay in order."""
+    for p in await pipelines.find({"enabled": True}).sort("served_at", ASCENDING).to_list(None):
+        job = await jobs.find_one({"pipeline_id": p["_id"], "status": "queued"}, sort=[("src_msg_id", ASCENDING)])
+        if not job or job.get("not_before", now()) > now():
+            continue
+        await pipelines.update_one({"_id": p["_id"]}, {"$set": {"served_at": now()}})
+        job = await jobs.find_one_and_update(
+            {"_id": job["_id"], "status": "queued"},
+            {"$set": {"status": "running", "stage": "starting", "progress": 0, "started_at": now()}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if job:
+            return job
 
 
 async def set_stage(job_id, stage, progress=None, **extra):
@@ -200,20 +210,17 @@ async def reset_interrupted():
     return res.modified_count
 
 
-async def counts(owner_id=None):
-    match = {} if owner_id is None else {"owner_id": owner_id}
+async def counts(**match):
+    """How many files there are per status, for example counts(owner_id=...) or counts(pid=...)."""
     result = {s: 0 for s in STATUSES}
     async for row in await jobs.aggregate([{"$match": match}, {"$group": {"_id": "$status", "n": {"$sum": 1}}}]):
         result[row["_id"]] = row["n"]
     return result
 
 
-async def find_jobs(status, limit=5, owner_id=None, newest_first=False):
-    query = {"status": status}
-    if owner_id is not None:
-        query["owner_id"] = owner_id
-    order = -1 if newest_first else 1
-    return await jobs.find(query).sort([("created_at", order), ("src_msg_id", order)]).to_list(limit)
+async def find_jobs(status, limit=5, newest_first=False, **match):
+    order = [("finished_at", -1)] if newest_first else [("src_msg_id", 1)]
+    return await jobs.find({"status": status, **match}).sort(order).to_list(limit)
 
 
 async def get_job(jid):

@@ -25,16 +25,13 @@ USER_COMMANDS = [
 ]
 
 ADMIN_COMMANDS = [
-    ("newpipe", "Create an auto rename pipeline"),
-    ("pipes", "Manage pipelines"),
-    ("pipeset", "Change a pipeline setting"),
-    ("queue", "Auto queue status"),
-    ("pause", "Pause the auto queue"),
-    ("resume", "Resume the auto queue"),
+    ("autorename", "Rename all files of a channel"),
+    ("queue", "Auto Rename queue"),
+    ("pause", "Pause the Auto Rename queue"),
+    ("resume", "Resume the Auto Rename queue"),
     ("skip", "Skip the current or a queued file"),
     ("retry", "Retry failed files"),
     ("clearfailed", "Clear failed files"),
-    ("backfill", "Queue older posts of a pipeline"),
     ("users", "Total users and stats"),
     ("allids", "All user IDs"),
     ("broadcast", "Broadcast a message (reply to it)"),
