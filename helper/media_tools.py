@@ -80,6 +80,7 @@ async def probe(path):
             "codec": s.get("codec_name"),
             "language": tags.get("language") or tags.get("LANGUAGE"),
             "channels": s.get("channels"),
+            "title": tags.get("title"),
             "filename": tags.get("filename"),  # of an attachment, such as a font
             "mimetype": tags.get("mimetype"),
         })

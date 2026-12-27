@@ -1,12 +1,10 @@
 # helper\ffmpeg.py
 import os
-import asyncio
 
 from collections import defaultdict
 
 from PIL import Image
 
-import json
 import logging
 import subprocess
 # from .geminiAI import get_metadata_from_gemini
@@ -53,116 +51,15 @@ async def ai_rename_file(file_path, file_name, caption, template, listen=True):
     return new_name(template, details, ext)
 
 
-async def probe_media_with_ffprobe(client, message, temp_dir="downloads"):
-    print("\n================= FFPROBE DEBUG START =================")
-
-    if not message:
-        print("❌ Message is None")
-        return None
-
-    media = message.video or message.document or message.audio
-    if not media:
-        print("❌ No media found in message")
-        return None
-
-    print(f"📁 File name: {getattr(media, 'file_name', None)}")
-    print(f"📦 File size: {getattr(media, 'file_size', None)}")
-    print(f"⏱ Duration: {getattr(media, 'duration', None)}")
-
-    os.makedirs(temp_dir, exist_ok=True)
-    temp_path = os.path.join(temp_dir, f"probe_{message.id}.mkv")
-
-    CHUNK_LIMIT = 1 * 1024 * 1024  # 1MB
-    downloaded = 0
-
-    try:
-        print("📥 Starting header download...")
-
-        with open(temp_path, "wb") as f:
-            async for chunk in client.stream_media(media, limit=CHUNK_LIMIT):
-                f.write(chunk)
-                downloaded += len(chunk)
-                print(f"   ➜ Downloaded: {downloaded} bytes")
-
-                if downloaded >= CHUNK_LIMIT:
-                    break
-
-        print(f"✅ Header download complete. Total: {downloaded} bytes")
-
-        if not os.path.exists(temp_path):
-            print("❌ Temp file not created")
-            return None
-
-        if downloaded == 0:
-            print("❌ Nothing downloaded")
-            return None
-
-        # FFPROBE COMMAND
-        cmd = [
-            "ffprobe",
-            "-v", "error",
-            "-show_entries",
-            "stream=index,codec_type:stream_tags=language",
-            "-of", "json",
-            temp_path
-        ]
-
-        print("🚀 Running ffprobe command:")
-        print(" ".join(cmd))
-
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
-        )
-
-        stdout, stderr = await proc.communicate()
-
-        print(f"🔢 ffprobe return code: {proc.returncode}")
-        print("📤 STDOUT:")
-        print(stdout.decode(errors="ignore"))
-        print("📤 STDERR:")
-        print(stderr.decode(errors="ignore"))
-
-        if proc.returncode != 0:
-            print("❌ ffprobe failed with non-zero return code")
-            return None
-
-        if not stdout:
-            print("❌ ffprobe returned empty stdout")
-            return None
-
-        try:
-            probe_data = json.loads(stdout.decode())
-            print("✅ JSON parsed successfully")
-            print("Streams found:", probe_data.get("streams"))
-            return probe_data
-        except Exception as e:
-            print("❌ JSON parse error:", e)
-            return None
-
-    except Exception:
-        logging.exception("ffprobe failed")
-        return None
-
-    finally:
-        print("🧹 Cleaning up temp file")
-        if os.path.exists(temp_path):
-            try:
-                os.remove(temp_path)
-                print("✅ Temp file removed")
-            except Exception as e:
-                print("❌ Failed to remove temp file:", e)
-
-        print("================= FFPROBE DEBUG END =================\n")
-
-
+def stream_link(message):
+    """The bot's own link to a file on Telegram. ffmpeg can jump to any part of it, so the file isn't downloaded whole."""
+    return f"http://127.0.0.1:{PORT}/{message.chat.id}/{message.id}?hash={get_hash(message.chat.id, message.id)}"
 
 
 async def smart_language_detection(message, ms):
     """The language spoken in each audio track, from short samples of the file on Telegram (it is not downloaded whole).
     A list of (language, probability), or None for a track without clear speech."""
-    source = f"http://127.0.0.1:{PORT}/{message.chat.id}/{message.id}?hash={get_hash(message.chat.id, message.id)}"
+    source = stream_link(message)
     info = await probe(source)
     tracks = sum(s["type"] == "audio" for s in info["streams"])
     if not tracks:

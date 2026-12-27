@@ -11,7 +11,6 @@ gunicorn
 aiohttp
 langdetect
 faster-whisper
-pymediainfo
 iso-639
 psutil
 setuptools<81

@@ -22,13 +22,13 @@ from helper.ffmpeg import (
     add_metadata,
     ai_rename_file,
     smart_language_detection,
-    probe_media_with_ffprobe
+    stream_link
 )
 from iso639 import languages
 
 from helper.progress import humanbytes
 from config import *
-from helper.media_scanner import extract_media_info
+from helper.media_scanner import UNREADABLE, extract_media_info
 
 
 
@@ -332,21 +332,18 @@ async def ffprobe_detect_language_callback(bot, callback):
     message = await sent_file(bot, callback.message)
     if not message:
         return
-    probe_data = await probe_media_with_ffprobe(bot, message)
+    streams = (await probe(stream_link(message)))["streams"]
 
-    if not probe_data:
-        await message.reply_text("❌ Failed to probe media.")
+    if not streams:
+        await message.reply_text(UNREADABLE)
         return
-
-    streams = probe_data.get("streams", [])
 
     audio_languages = []
     subtitle_languages = []
 
     for stream in streams:
-        codec_type = stream.get("codec_type")
-        tags = stream.get("tags", {})
-        lang_code = tags.get("language")
+        codec_type = stream["type"]
+        lang_code = stream["language"]
 
         if not lang_code:
             continue
@@ -423,11 +420,8 @@ async def detect_language_callback(bot, update):
     print("🌐 [Callback] 'detect_language' triggered.")
     
     # Get the original message containing the media
-    message = update.message.reply_to_message 
-    
+    message = await sent_file(bot, update.message)
     if not message:
-        print("❌ [Callback] Error: Original message with media not found.")
-        await update.message.reply_text("❌ Could not find the original message with the media file.")
         return
 
     print("📤 [Callback] Notifying user that scan is starting...")
@@ -438,7 +432,7 @@ async def detect_language_callback(bot, update):
         print("🔄 [Callback] Calling extract_media_info...")
         
         # Get the result from the helper file
-        result_text = await extract_media_info(bot, message)
+        result_text = await extract_media_info(message)
         
         print("📤 [Callback] Sending final scan result as a new message.")
         # Send the final result as a NEW message
