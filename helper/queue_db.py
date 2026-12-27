@@ -107,8 +107,17 @@ async def delete_pipeline(pid):
     if not p:
         return False
     await pipelines.delete_one({"_id": p["_id"]})
-    await jobs.update_many({"pipeline_id": p["_id"], "status": "queued"}, {"$set": {"status": "skipped", "error": "pipeline deleted"}})
+    await skip_deleted()
     return True
+
+
+async def skip_deleted():
+    """Files of deleted pipelines never get their turn again: take them out of the queue and off the failed list."""
+    open_jobs = {"status": {"$in": ["queued", "failed"]}}
+    gone = set(await jobs.distinct("pipeline_id", open_jobs)) - set(await pipelines.distinct("_id"))
+    if gone:
+        await jobs.update_many({**open_jobs, "pipeline_id": {"$in": list(gone)}},
+                               {"$set": {"status": "skipped", "error": "pipeline deleted"}})
 
 
 async def set_last_read(pipeline_id, msg_id):

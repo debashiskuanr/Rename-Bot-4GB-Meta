@@ -391,6 +391,7 @@ async def _run():
             reset = await qdb.reset_interrupted()
             if reset:
                 log.info("Re-queued %s interrupted job(s)", reset)
+            await qdb.skip_deleted()
             if not reader:
                 if _user:
                     await _warm_peers(_user)
@@ -431,6 +432,7 @@ async def _process_safely(job):
     except FloodWait as e:
         log.warning("FloodWait %ss on job #%s, will resume", e.value, job["jid"])
         await qdb.requeue(job["_id"], delay_seconds=e.value + 5)
+        await qdb.skip_deleted()  # its pipeline may be gone by now
     except Skipped as e:
         await qdb.mark(job["_id"], "skipped", str(e))
     except asyncio.CancelledError:
@@ -440,7 +442,9 @@ async def _process_safely(job):
         final = isinstance(e, PermanentError)
         error = str(e) if final else f"{type(e).__name__}: {e}"
         pipe = await qdb.get_pipeline(job["pid"])
-        if pipe and await _paused_without_rights(pipe):
+        if not pipe:
+            await qdb.mark(job["_id"], "skipped", "deleted in Auto Rename")
+        elif await _paused_without_rights(pipe):
             await qdb.requeue(job["_id"])
         else:
             if not final:
