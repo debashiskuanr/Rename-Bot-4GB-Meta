@@ -167,10 +167,6 @@ Flood Control Is Active So Please Wait For {ltime}</b>
             cover_button.append(InlineKeyboardButton("🖼  𝗗𝗼𝘄𝗻𝗹𝗼𝗮𝗱 𝗖𝗼𝘃𝗲𝗿", callback_data="getcover"))
         value = 2147483648
 
-        used_ = find_one(user_id)
-        used = used_["used_limit"]
-        limit = used_["uploadlimit"]
-
         expi = daily - int(time.mktime(time.strptime(str(date_.today()), '%Y-%m-%d')))
 
         if expi != 0:
@@ -179,6 +175,10 @@ Flood Control Is Active So Please Wait For {ltime}</b>
             epcho = int(time.mktime(time.strptime(str(today), pattern)))
             daily_(user_id, epcho)
             used_limit(user_id, 0)
+
+        used_ = find_one(user_id)
+        used = used_["used_limit"]
+        limit = used_["uploadlimit"]
 
         remain = limit - used
 
