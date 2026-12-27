@@ -1,21 +1,25 @@
 # script.py
 class script(object):
     HELP_TXT = """<b>Hey</b> {}
-    
-<b>Here Is The Help For My Commands.</b>"""
 
-    CAPTION_TXT = """<b><u>📝  HOW TO SET CAPTION</u></b>
+<b>⦿ Send me a file to rename it</b>
+<b>⦿ Send me a photo to set your thumbnail</b>
+<b>⦿ Use ⚙️ Settings for the thumbnail, video cover, caption and metadata</b>
 
-<b>⦿ /set_caption - Use This Command To Set Your Caption</b>
-<b>⦿ /see_caption - Use This Command To See Your Caption</b>
-<b>⦿ /del_caption - Use This Command To Delete Your Caption</b>"""
-   
-    THUMBNAIL_TXT = """<b><u>🖼️  HOW TO SET THUMBNAIL</u></b>
+/help shows all commands."""
 
-<b>⦿ You Can Add Custom Thumbnail Simply By Sending A Photo To Me....</b>
+    CAPTION_TXT = """<b><u>📝  SET YOUR CAPTION</u></b>
 
-<b>⦿ /viewthumb - Use This Command To See Your Thumbnail</b>
-<b>⦿ /delthumb - Use This Command To Delete Your Thumbnail</b>"""
+Send me the caption for your files. These words are filled in for each file:
+<code>{filename}</code>  <code>{filesize}</code>  <code>{duration}</code>
+
+For Example :-
+
+<code>📕 Name ➠ : {filename}
+
+🔗 Size ➠ : {filesize}
+
+⏰ Duration ➠ : {duration}</code>"""
 
     ABOUT_TXT = """<b>🤖 My Name :</b> {}
 <b>📝 Language :</b> <a href='https://python.org'>Python 3</a>
@@ -35,19 +39,10 @@ If You Like My Bots & Projects, You Can 🎁 Donate Me Any Amount From 10 Rs Upt
 
 <b>📸 Send Screenshot After Donation To Activate Your Premium Plan </b> """
 
-    ADMIN_TXT = """<b><u>🦋 ADMIN ALL COMMANDS HERE</u></b>
 
-<b>⦿ /users - Use This Command To See Total Users</b>
-<b>⦿ /allids - Use This Command To See All Users IDs</b>
-<b>⦿ /broadcast - Use This Command To Send A Message To Users</b>
-<b>⦿ /warn - Use This Command To Send A Message To A User</b>
-<b>⦿ /resetpower - Use This Command To Reset User Power</b>
-<b>⦿ /ceasepower - Use This Command To Cease User Power</b>
-<b>⦿ /addpremium - Use This Command To Add Premium To Users</b>
-<b>⦿ /restart - Use This Command To Cancel All Process And Restart The Bot</b>"""
+    METADATA_TXT = """<b><u>🏷  SET YOUR METADATA</u></b>
 
-
-    METADATA_TXT = """<b><u>🖼️  HOW TO SET CUSTOM METADATA</u></b>
+Send me the text to write into your files.
 
 For Example :-
 

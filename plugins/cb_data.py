@@ -9,13 +9,11 @@ from pyrogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, ForceRep
 from hachoir.metadata import extractMetadata
 from hachoir.parser import createParser
 from helper.database import *
-from helper.media_tools import fit_thumbnail
+from helper.media_tools import get_thumbnail, make_thumbnail, probe
 import os, random, time, asyncio, humanize
 from PIL import Image
 from datetime import timedelta
 from helper.ffmpeg import (
-    take_screen_shot,
-    fix_thumb,
     add_metadata,
     ai_rename_file,
     smart_language_detection,
@@ -160,37 +158,12 @@ async def vid(bot, update, file, new_filename, workdir):
     else:
         caption = f"**{new_filename}**"
 
-    ph_path = None
-    thumb_path = f"{workdir}/source/thumb.jpg"
-    if thumb:
-        ph_path = await bot.download_media(thumb, file_name=thumb_path)
-        fit_thumbnail(ph_path)
-    elif (update.message.reply_to_message.video):
-        media = update.message.reply_to_message.video
-        if (media.video_cover):
-            print("Cover Detected, adding cover Image to the Video.")
-            ph_path = await bot.download_media(media.video_cover.file_id, file_name=thumb_path)
-        elif media.thumbs:
-            print("✅ Adding Thumb Image to the Video.")
-            first_thumb = media.thumbs[0]  # pick the first thumbnail
-            ph_path = await bot.download_media(first_thumb.file_id, file_name=thumb_path)
-        else:
-            print("No Cover & Thumb Detected.")
-
-    else:
-        try:
-            ph_path_ = await take_screen_shot(
-                final_path,
-                os.path.dirname(os.path.abspath(final_path)),
-                max(1, int(duration * 0.15))
-            )
-            width, height, ph_path = await fix_thumb(ph_path_)
-            if ph_path:
-                fit_thumbnail(ph_path)
-        except Exception as e:
-            ph_path = None
-            print("Error at screenshot for thumb :: ",e)
-
+    ph_path, cover_path = await get_thumbnail(bot, file, thumb, use_cover(user_id), f"{workdir}/source")
+    if not ph_path:
+        ph_path = await make_thumbnail(final_path, f"{workdir}/source/frame.jpg", duration)
+    if not width:  # it was sent as a document, so Telegram doesn't know the video's size
+        info = await probe(final_path)
+        width, height = info["width"], info["height"]
 
     value = 2090000000
     await ms.edit("🚀 Try To Upload...  ⚡")
@@ -200,6 +173,7 @@ async def vid(bot, update, file, new_filename, workdir):
         video=final_path,
         file_name=new_filename,
         thumb=ph_path,
+        video_cover=cover_path,
         duration=duration,
         width=width,
         height=height,
@@ -232,10 +206,7 @@ async def doc(bot, update, file, new_filename, workdir):
             filename=new_filename, filesize=humanbytes(file.file_size))
     else:
         caption = f"**{new_filename}**"
-    ph_path = None
-    if thumb:
-        ph_path = await bot.download_media(thumb, file_name=f"{workdir}/source/thumb.jpg")
-        fit_thumbnail(ph_path)
+    ph_path, _ = await get_thumbnail(bot, file, thumb, use_cover(user_id), f"{workdir}/source")
 
     value = 2090000000
     await ms.edit("🚀 Try To Upload...  ⚡")
@@ -277,10 +248,7 @@ async def aud(bot, update, file, new_filename, workdir):
     else:
         caption = f"**{new_filename}**"
 
-    ph_path = None
-    if thumb:
-        ph_path = await bot.download_media(thumb, file_name=f"{workdir}/source/thumb.jpg")
-        fit_thumbnail(ph_path)
+    ph_path, _ = await get_thumbnail(bot, file, thumb, use_cover(user_id), f"{workdir}/source")
 
     await ms.edit("🚀 Try To Upload...  ⚡")
     await bot.send_audio(

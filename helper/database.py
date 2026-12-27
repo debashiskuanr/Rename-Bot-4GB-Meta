@@ -60,6 +60,15 @@ def delthumb(chat_id):
 
 
 
+def setcover(chat_id, on):
+    dbcol.update_one({"_id": chat_id}, {"$set": {"use_cover": on}})
+
+def use_cover(chat_id):
+    """Use a video's own cover as its thumbnail? Yes, unless the user turned it off."""
+    user = find_one(chat_id)
+    return not user or user.get("use_cover", True)
+
+
 # ============= Metadata Function Code =============== #
 
 def setmeta(chat_id, bool_meta):

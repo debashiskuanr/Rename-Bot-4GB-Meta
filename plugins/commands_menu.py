@@ -1,19 +1,15 @@
 # plugins/commands_menu.py
 """Telegram "/" command menus: users see user commands, admins also see admin commands.
 /commands (admin) rebuilds both menus; they are also refreshed on every bot start."""
-import asyncio
-import html
-
 from pyrogram import Client, filters
 from pyrogram.types import BotCommand, BotCommandScopeAllPrivateChats, BotCommandScopeChat
 
 from config import ADMINS
-from helper.database import find_one
 
 USER_COMMANDS = [
     ("start", "Check if the bot is running"),
     ("help", "All commands and how to use them"),
-    ("settings", "Your current rename settings"),
+    ("settings", "Change your settings with buttons"),
     ("myplan", "Your plan and today's usage"),
     ("upgrade", "Plans and prices"),
     ("set_caption", "Set a custom caption"),
@@ -21,7 +17,7 @@ USER_COMMANDS = [
     ("del_caption", "Delete your caption"),
     ("viewthumb", "Show your thumbnail"),
     ("delthumb", "Delete your thumbnail"),
-    ("metadata", "Set or toggle your metadata"),
+    ("metadata", "Change your metadata"),
     ("get_thumb", "Get a file's thumbnail (reply to it)"),
     ("get_cover", "Get a video's cover (reply to it)"),
     ("ping", "Check bot speed"),
@@ -48,7 +44,7 @@ ADMIN_COMMANDS = [
     ("resetpower", "Reset a user's limit to 2GB"),
     ("generate_session", "Generate a premium session string"),
     ("jsondump", "Raw JSON of a message (reply to it)"),
-    ("admin_cmds", "Admin command list"),
+    ("admin_cmds", "Admin panel with buttons"),
     ("commands", "Refresh these command menus"),
     ("restart", "Restart the bot"),
 ]
@@ -91,19 +87,3 @@ async def help_cmd(bot, message):
         text += "\n\n<b>🔐 Admin</b>\n\n" + _list(ADMIN_COMMANDS)
     text += "\n\n<b>Rename:</b> just send me a file."
     await message.reply(text)
-
-
-@Client.on_message(filters.private & filters.command("settings"))
-async def settings_cmd(bot, message):
-    u = await asyncio.to_thread(find_one, message.from_user.id)
-    if not u:
-        return await message.reply("Send /start first.")
-    meta = f"✅ on – <code>{html.escape(u.get('metadata_code') or '')}</code>" if u.get("metadata") else "❌ off"
-    cap = f"<code>{html.escape(u['caption'])}</code>" if u.get("caption") else "default (file name)"
-    await message.reply(
-        "<b>⚙️ Your settings</b>\n\n"
-        f"<b>Plan:</b> {html.escape(str(u.get('usertype', 'Free')))}\n"
-        f"<b>Thumbnail:</b> {'✅ set (/viewthumb)' if u.get('file_id') else '❌ none – send me a photo'}\n"
-        f"<b>Caption:</b> {cap}\n"
-        f"<b>Metadata:</b> {meta}\n\n"
-        "Change: /set_caption • /metadata • send a photo for a thumbnail")

@@ -1,5 +1,5 @@
 # plugins/auto_pipeline.py
-"""Admin commands for the auto pipeline (source channel -> rename/clean -> destination channel).
+"""Admin commands and buttons for the auto pipeline (source channel -> rename/clean -> destination channel).
 
 /newpipe  create a pipeline           /pipes      list, pause/resume, change, delete
 /pipeset  change a pipeline setting   /queue      queue status
@@ -17,7 +17,8 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, MessageOr
 from config import ADMINS
 from helper import auto_worker
 from helper import queue_db as qdb
-from helper.ask import ask
+from helper.ask import AskCancelled, ask
+from helper.menus import STYLE, ask as ask_in_menu, keyboard, show
 from helper.name_cleaner import render_name
 from helper.progress import humanbytes
 
@@ -80,7 +81,8 @@ class _UserCancelled(Exception):
 
 
 async def _ask(bot, chat_id, text, timeout=180):
-    answer = await ask(bot, chat_id=chat_id, text=text, timeout=timeout)
+    answer = await ask(bot, chat_id=chat_id, text=text, timeout=timeout,
+                       reply_markup=keyboard([("✖️ Cancel", "pipes")]))
     if answer.text and answer.text.strip().lower() in ("/cancel", "cancel"):
         raise _UserCancelled
     return answer
@@ -105,22 +107,42 @@ def _pipe_text(p):
 
 def _pipe_buttons(p):
     pid = p["pid"]
-    return InlineKeyboardMarkup([
-        [InlineKeyboardButton("⏸ Pause" if p.get("enabled", True) else "▶️ Resume", callback_data=f"pp:tog:{pid}"),
-         InlineKeyboardButton(f"📤 Upload: {p.get('upload_as', 'auto')}", callback_data=f"pp:up:{pid}")],
-        [InlineKeyboardButton(f"✏️ Rename: {p.get('rename_mode', 'clean')}", callback_data=f"pp:ren:{pid}"),
-         InlineKeyboardButton("🗑 Delete", callback_data=f"pp:del:{pid}")],
-    ])
+    return keyboard(
+        [("⏸ Pause" if p.get("enabled", True) else "▶️ Resume", f"pp:tog:{pid}"),
+         (f"📤 Upload: {p.get('upload_as', 'auto')}", f"pp:up:{pid}")],
+        [(f"✏️ Rename: {p.get('rename_mode', 'clean')}", f"pp:ren:{pid}"), ("🔤 Name format", f"pp:ask:template:{pid}")],
+        [("🏷 Metadata", f"pp:ask:metadata:{pid}"), ("💬 Caption", f"pp:ask:caption:{pid}")],
+        [("⏪ Add older posts", f"pp:older:{pid}"), ("📝 Pipeline name", f"pp:ask:name:{pid}")],
+        [("🗑 Delete", f"pp:del:{pid}"), ("🔙 Pipelines", "pipes")],
+    )
+
+
+async def _pipes_page(uid):
+    pipes = await qdb.list_pipelines(uid)
+    text = "<b>🔄 Pipelines</b>\n\n" + ("Tap one to change it." if pipes else "You have no pipelines yet.")
+    return text, keyboard(
+        *[[(f"{'✅' if p.get('enabled', True) else '⏸'} #{p['pid']} • {p['name']}", f"pp:open:{p['pid']}")] for p in pipes],
+        [("➕ New pipeline", "newpipe"), ("🔙 Admin", "admin")],
+    )
 
 
 # ------------------------------------------------------------------ /newpipe
 
 @Client.on_message(ADMIN_ONLY & filters.command("newpipe"))
 async def new_pipe(bot, message):
+    await _create_pipe(bot, message.from_user.id, message)
+
+
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex("^newpipe$"))
+async def new_pipe_button(bot, query):
+    await query.answer()
+    await _create_pipe(bot, query.from_user.id, query.message)
+
+
+async def _create_pipe(bot, uid, message):
     kind = "user" if auto_worker._user else "bot"
     client = auto_worker.client_for(kind)
     who = "your premium account" if kind == "user" else "this bot"
-    uid = message.from_user.id
     try:
         answer = await _ask(bot, uid,
             "<b>🆕 New auto pipeline</b>\n\n<b>Step 1/3 – Source channel</b>\n"
@@ -153,6 +175,8 @@ async def new_pipe(bot, message):
         name = source.title if not answer.text or answer.text.strip() == "/skip" else answer.text.strip()[:60]
     except asyncio.TimeoutError:
         return await message.reply("⌛ Timed out. Start again with /newpipe")
+    except AskCancelled:
+        return  # the pressed button shows its own page
     except _UserCancelled:
         return await message.reply("Cancelled.")
     except ValueError as e:
@@ -171,7 +195,7 @@ async def new_pipe(bot, message):
         "✅ <b>Pipeline created</b>\n\n" + _pipe_text(pipe) +
         f"\n\nNew files posted in the source are now queued automatically.\n"
         f"Older posts: /backfill {pipe['pid']} &lt;from_msg_id&gt; &lt;to_msg_id&gt;\n"
-        f"Change settings: /pipeset • Manage: /pipes",
+        f"Change its settings with the buttons, or later with /pipes",
         reply_markup=_pipe_buttons(pipe))
 
 
@@ -179,21 +203,30 @@ async def new_pipe(bot, message):
 
 @Client.on_message(ADMIN_ONLY & filters.command("pipes"))
 async def list_pipes(bot, message):
-    pipes = await qdb.list_pipelines(message.from_user.id)
-    if not pipes:
-        return await message.reply("You have no pipelines yet. Create one with /newpipe")
-    for p in pipes:
-        await message.reply(_pipe_text(p), reply_markup=_pipe_buttons(p))
+    text, buttons = await _pipes_page(message.from_user.id)
+    await message.reply(text, reply_markup=buttons, **STYLE)
 
 
-@Client.on_callback_query(filters.regex(r"^pp:(tog|up|ren|del|delok|nodel):(\d+)$"))
-async def pipe_buttons(bot, query):
-    if query.from_user.id not in ADMINS:
-        return await query.answer("Admins only.", show_alert=True)
-    action, pid = query.matches[0].group(1), int(query.matches[0].group(2))
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex("^pipes$"))
+async def open_pipes(bot, query):
+    await query.answer()
+    await show(query.message, *await _pipes_page(query.from_user.id))
+
+
+async def _own_pipe(query, pid):
+    """The pipeline behind a button, or None (with a note to the user) if it isn't theirs."""
     p = await qdb.get_pipeline(pid)
-    if not p or p["owner_id"] != query.from_user.id:
-        return await query.answer("Pipeline not found.", show_alert=True)
+    if query.from_user.id in ADMINS and p and p["owner_id"] == query.from_user.id:
+        return p
+    await query.answer("Pipeline not found.", show_alert=True)
+
+
+@Client.on_callback_query(filters.regex(r"^pp:(open|tog|up|ren|del|delok|nodel):(\d+)$"))
+async def pipe_buttons(bot, query):
+    action, pid = query.matches[0].group(1), int(query.matches[0].group(2))
+    p = await _own_pipe(query, pid)
+    if not p:
+        return
 
     if action == "tog":
         await qdb.update_pipeline(pid, enabled=not p.get("enabled", True))
@@ -203,6 +236,7 @@ async def pipe_buttons(bot, query):
     elif action == "ren":
         await qdb.update_pipeline(pid, rename_mode="keep" if p.get("rename_mode", "clean") == "clean" else "clean")
     elif action == "del":
+        await query.answer()
         return await query.message.edit_reply_markup(InlineKeyboardMarkup([[
             InlineKeyboardButton("✅ Yes, delete", callback_data=f"pp:delok:{pid}"),
             InlineKeyboardButton("↩️ Keep it", callback_data=f"pp:nodel:{pid}"),
@@ -210,12 +244,82 @@ async def pipe_buttons(bot, query):
     elif action == "delok":
         await qdb.delete_pipeline(pid)
         await auto_worker.reload_sources()
-        return await query.message.edit_text(f"🗑 Pipeline #{pid} deleted. Its queued files were skipped.")
+        await query.answer()
+        return await query.message.edit_text(f"🗑 Pipeline #{pid} deleted. Its queued files were skipped.",
+                                             reply_markup=keyboard([("🔙 Pipelines", "pipes")]))
 
-    await auto_worker.reload_sources()
+    if action in ("tog", "up", "ren"):
+        await auto_worker.reload_sources()
+        p = await qdb.get_pipeline(pid)
+    await query.answer("Saved" if action in ("tog", "up", "ren") else None)
+    await show(query.message, _pipe_text(p), _pipe_buttons(p))
+
+
+# setting: (question, quick answers as buttons)
+QUESTIONS = {
+    "template": ("<b>🔤 Name format</b>\n\nSend me the format for the new names.\n\n<code>{name}</code> = cleaned name\n"
+                 "<code>{original}</code> = original name\n\nThe extension is added automatically.\n"
+                 "Example: <code>{name} - @MyChannel</code>", [("Only the cleaned name", "default")]),
+    "metadata": ("<b>🏷 Metadata</b>\n\nSend me the text to write into each file.",
+                 [("Use my metadata", "default"), ("Only wipe the old", "off")]),
+    "caption": ("<b>💬 Caption</b>\n\nSend me the caption. These words are filled in for each file:\n"
+                "<code>{filename}</code>  <code>{filesize}</code>  <code>{duration}</code>", [("Use my caption", "default")]),
+    "name": ("<b>📝 Pipeline name</b>\n\nSend me a new name.", []),
+}
+
+
+async def _saved_page(pid, key, value):
+    error, note = await _save_setting(pid, key, value)
     p = await qdb.get_pipeline(pid)
-    await query.message.edit_text(_pipe_text(p), reply_markup=_pipe_buttons(p))
-    await query.answer("Saved")
+    return (f"❌ {error}\n\n" if error else "✅ Saved\n\n") + _pipe_text(p) + note, _pipe_buttons(p)
+
+
+@Client.on_callback_query(filters.regex(r"^pp:ask:(template|metadata|caption|name):(\d+)$"))
+async def ask_pipe_setting(bot, query):
+    key, pid = query.matches[0].group(1), int(query.matches[0].group(2))
+    if not await _own_pipe(query, pid):
+        return
+    await query.answer()
+
+    async def save(bot, message):
+        return await _saved_page(pid, key, message.text.strip())
+
+    question, quick = QUESTIONS[key]
+    await ask_in_menu(query, question, save, f"pp:open:{pid}", [(t, f"pp:set:{key}:{value}:{pid}") for t, value in quick])
+
+
+@Client.on_callback_query(filters.regex(r"^pp:set:(template|metadata|caption):(default|off):(\d+)$"))
+async def quick_pipe_setting(bot, query):
+    key, value, pid = query.matches[0].groups()
+    if not await _own_pipe(query, int(pid)):
+        return
+    await query.answer()
+    await show(query.message, *await _saved_page(int(pid), key, value))
+
+
+@Client.on_callback_query(filters.regex(r"^pp:older:(\d+)$"))
+async def ask_older_posts(bot, query):
+    p = await _own_pipe(query, int(query.matches[0].group(1)))
+    if not p:
+        return
+    await query.answer()
+
+    async def save(bot, message):
+        ids = [int(m.group(1)) for m in (re.search(r"(\d+)/?$", part) for part in message.text.split()) if m]
+        if len(ids) != 2:
+            result = "❌ I need two post links or numbers: the first and the last post."
+        else:
+            status = await message.reply("⏳ Reading the source channel…")
+            try:
+                n = await auto_worker.backfill(p, min(ids), max(ids))
+                result = f"✅ Queued {n} file(s) from posts {min(ids)}–{max(ids)}."
+            except auto_worker.PermanentError as e:
+                result = f"❌ {esc(e)}"
+            await status.delete()
+        return f"{result}\n\n{_pipe_text(p)}", _pipe_buttons(p)
+
+    await ask_in_menu(query, "<b>⏪ Add older posts</b>\n\nSend me the links (or numbers) of the first and the last post, "
+                             "with a space between them.\n\nExample: <code>120 450</code>", save, f"pp:open:{p['pid']}")
 
 
 # ------------------------------------------------------------------ /pipeset
@@ -233,6 +337,31 @@ PIPESET_HELP = (
 )
 
 
+async def _save_setting(pid, key, value):
+    """Check and save one pipeline setting. Returns (error, extra text for the reply)."""
+    note = ""
+    if key == "template":
+        value = "{name}" if value.lower() == "default" else value
+        if "{name}" not in value and "{original}" not in value:
+            return "The template must contain {name} or {original}.", ""
+        await qdb.update_pipeline(pid, rename_template=value)
+        note = f"\n\n<b>Example:</b>\n<code>{esc(SAMPLE_NAME)}</code>\n→ <code>{esc(render_name(value, SAMPLE_NAME))}</code>"
+    elif key == "metadata":
+        await qdb.update_pipeline(pid, metadata_text=None if value.lower() == "default" else ("" if value.lower() == "off" else value))
+    elif key == "caption":
+        await qdb.update_pipeline(pid, caption_template=None if value.lower() == "default" else value[:1024])
+    elif key == "rename" and value.lower() in ("clean", "keep"):
+        await qdb.update_pipeline(pid, rename_mode=value.lower())
+    elif key == "upload" and value.lower() in ("auto", "video", "document"):
+        await qdb.update_pipeline(pid, upload_as=value.lower())
+    elif key == "name":
+        await qdb.update_pipeline(pid, name=value[:60])
+    else:
+        return PIPESET_HELP, ""
+    await auto_worker.reload_sources()
+    return None, note
+
+
 @Client.on_message(ADMIN_ONLY & filters.command("pipeset"))
 async def pipe_set(bot, message):
     parts = message.text.split(maxsplit=3)
@@ -242,44 +371,20 @@ async def pipe_set(bot, message):
     p = await qdb.get_pipeline(pid)
     if not p or p["owner_id"] != message.from_user.id:
         return await message.reply("❌ Pipeline not found. See /pipes")
-
-    if key == "template":
-        value = "{name}" if value.lower() == "default" else value
-        if "{name}" not in value and "{original}" not in value:
-            return await message.reply("❌ The template must contain {name} or {original}.")
-        await qdb.update_pipeline(pid, rename_template=value)
-        extra = f"\n\n<b>Example:</b>\n<code>{esc(SAMPLE_NAME)}</code>\n→ <code>{esc(render_name(value, SAMPLE_NAME))}</code>"
-    elif key == "metadata":
-        await qdb.update_pipeline(pid, metadata_text=None if value.lower() == "default" else ("" if value.lower() == "off" else value))
-        extra = ""
-    elif key == "caption":
-        await qdb.update_pipeline(pid, caption_template=None if value.lower() == "default" else value[:1024])
-        extra = ""
-    elif key == "rename" and value.lower() in ("clean", "keep"):
-        await qdb.update_pipeline(pid, rename_mode=value.lower())
-        extra = ""
-    elif key == "upload" and value.lower() in ("auto", "video", "document"):
-        await qdb.update_pipeline(pid, upload_as=value.lower())
-        extra = ""
-    elif key == "name":
-        await qdb.update_pipeline(pid, name=value[:60])
-        extra = ""
-    else:
-        return await message.reply(PIPESET_HELP)
-    await auto_worker.reload_sources()
+    error, note = await _save_setting(pid, key, value)
+    if error:
+        return await message.reply(error if error == PIPESET_HELP else f"❌ {error}")
     p = await qdb.get_pipeline(pid)
-    await message.reply("✅ Saved\n\n" + _pipe_text(p) + extra, reply_markup=_pipe_buttons(p))
+    await message.reply("✅ Saved\n\n" + _pipe_text(p) + note, reply_markup=_pipe_buttons(p), **STYLE)
 
 
 # ------------------------------------------------------------------ queue control
 
-@Client.on_message(ADMIN_ONLY & filters.command("queue"))
-async def queue_status(bot, message):
-    uid = message.from_user.id
+async def _queue_page(uid):
     c = await qdb.counts(uid)
     paused = await qdb.is_paused()
     lines = [
-        f"<b>📋 Queue</b> {'⏸ <b>PAUSED</b> (/resume)' if paused else '▶️ running'}\n",
+        f"<b>📋 Queue</b> {'⏸ <b>PAUSED</b>' if paused else '▶️ running'}\n",
         f"Queued: <b>{c['queued']}</b> • Running: <b>{c['running']}</b> • Done: <b>{c['done']}</b>",
         f"Failed: <b>{c['failed']}</b> • Skipped: {c['skipped']} • Duplicates: {c['duplicate']}",
     ]
@@ -296,8 +401,40 @@ async def queue_status(bot, message):
     if failed:
         lines.append("\n<b>Recently failed:</b>")
         lines += [f"#{j['jid']} <code>{esc(j.get('file_name'))}</code>\n   ↳ {esc((j.get('error') or '')[:150])}" for j in failed]
-        lines.append("\n/retry &lt;no&gt; or /retry all • /clearfailed")
-    await message.reply("\n".join(lines))
+        lines.append("\nOnly one file: /retry &lt;no&gt;")
+    return "\n".join(lines), keyboard(
+        [("▶️ Resume", "q:resume") if paused else ("⏸ Pause", "q:pause"), ("🔄 Refresh", "q:show")],
+        [("⏭ Skip the current file", "q:skip")] if cur else [],
+        [("🔁 Retry failed", "q:retry"), ("🧹 Clear failed", "q:clear")] if c["failed"] else [],
+        [("🔄 Pipelines", "pipes"), ("🔙 Admin", "admin")],
+    )
+
+
+@Client.on_message(ADMIN_ONLY & filters.command("queue"))
+async def queue_status(bot, message):
+    text, buttons = await _queue_page(message.from_user.id)
+    await message.reply(text, reply_markup=buttons, **STYLE)
+
+
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex("^q:(show|pause|resume|skip|retry|clear)$"))
+async def queue_buttons(bot, query):
+    uid, action, note = query.from_user.id, query.matches[0].group(1), None
+    if action == "pause":
+        await qdb.set_paused(True)
+        note = "Paused. The current file will finish first." if auto_worker.current_job() else "Paused"
+    elif action == "resume":
+        await qdb.set_paused(False)
+        auto_worker.wake()
+        note = "Resumed"
+    elif action == "skip":
+        note = "Skipping the current file…" if auto_worker.cancel_current() else "Nothing is running right now."
+    elif action == "retry":
+        note = f"{await qdb.retry_failed(None, owner_id=uid)} file(s) queued again"
+        auto_worker.wake()
+    elif action == "clear":
+        note = f"{await qdb.clear_failed(uid)} failed file(s) cleared"
+    await query.answer(note)
+    await show(query.message, *await _queue_page(uid))
 
 
 @Client.on_message(ADMIN_ONLY & filters.command("pause"))

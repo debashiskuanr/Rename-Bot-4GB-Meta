@@ -33,7 +33,8 @@ After Payment Send Screenshots Of Payment To Admin @FilmyswapAdmin"""
     
     keybord = InlineKeyboardMarkup([
         [InlineKeyboardButton("🦋 Admin", url = "https://t.me/ContactFilmyswapBot"),
-        InlineKeyboardButton("✖️ Cancel", callback_data="cancel")]
+        InlineKeyboardButton("✖️ Cancel", callback_data="cancel")],
+        [InlineKeyboardButton("🔙 My Plan", callback_data="myplan")]
         ])
     
     await update.message.edit(text = text,reply_markup = keybord, link_preview_options=LinkPreviewOptions(is_disabled=True))

@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 
 from PIL import Image
 
@@ -140,6 +141,29 @@ def fit_thumbnail(path, max_side=320, max_bytes=200 * 1024):
         if os.path.getsize(path) <= max_bytes or quality <= 40:
             return path
         quality -= 10
+
+
+async def get_thumbnail(client, media, own_photo, cover_wanted, folder, own_photo_client=None):
+    """The picture for an upload: the video's cover (if wanted), else the user's own photo, else the file's thumbnail.
+    Returns (thumbnail, cover): the small picture and, if it came from the cover, the full-size one. Both can be None.
+    own_photo_client: the bot, when another account reads the file (a file ID only works for the account that got it)."""
+    cover = getattr(media, "video_cover", None) if cover_wanted else None
+    thumbs = getattr(media, "thumbs", None)
+    for account, file_id, name in (
+        (client, cover and cover.file_id, "cover.jpg"),
+        (own_photo_client or client, own_photo, "own_photo.jpg"),
+        (client, thumbs and thumbs[0].file_id, "file_thumb.jpg"),
+    ):
+        if not file_id:
+            continue
+        try:
+            path = await account.download_media(file_id, file_name=os.path.join(folder, name))
+            thumb = fit_thumbnail(shutil.copy(path, os.path.join(folder, "thumb.jpg")))
+        except Exception as e:
+            log.warning("Could not use %s: %s", name, e)
+            continue
+        return thumb, path if name == "cover.jpg" else None
+    return None, None
 
 
 async def make_thumbnail(video_path, out_path, duration=0):

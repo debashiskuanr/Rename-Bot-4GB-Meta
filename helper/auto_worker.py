@@ -18,8 +18,8 @@ from pyrogram import Client, enums
 from pyrogram.errors import FloodWait
 
 from helper import queue_db as qdb
-from helper.database import find as find_user_settings
-from helper.media_tools import clean_metadata, fit_thumbnail, has_av, make_thumbnail, probe
+from helper.database import find as find_user_settings, use_cover
+from helper.media_tools import clean_metadata, get_thumbnail, has_av, make_thumbnail, probe
 from helper.name_cleaner import render_name, safe_name, split_ext
 from helper.progress import humanbytes
 from helper.set import escape_invalid_curly_brackets
@@ -337,15 +337,9 @@ async def _process(job, workdir):
         os.replace(path, final_path)
     _check_cancel()
 
-    # 5. Thumbnail: owner's thumbnail, else a frame from the video
-    thumb = None
-    if owner_thumb:
-        try:
-            thumb = await _bot.download_media(owner_thumb, file_name=os.path.join(workdir, "thumb.jpg"))
-            thumb = fit_thumbnail(thumb)
-        except Exception as e:
-            log.warning("Owner thumbnail failed: %s", e)
-            thumb = None
+    # 5. Thumbnail: the video's cover (owner's setting), owner's photo, the file's thumbnail, else a frame from the video
+    cover_wanted = await asyncio.to_thread(use_cover, pipe["owner_id"])
+    thumb, cover = await get_thumbnail(client, media, owner_thumb, cover_wanted, workdir, _bot)
     has_video = any(s["type"] == "video" for s in info["streams"])
     if not thumb and has_video:
         thumb = await make_thumbnail(final_path, os.path.join(workdir, "auto_thumb.jpg"), info["duration"])
@@ -370,7 +364,7 @@ async def _process(job, workdir):
     if upload_as == "video":
         sent = await _with_floodwait(lambda: client.send_video(
             pipe["dest_id"], video=final_path, file_name=new_name, caption=caption, thumb=thumb,
-            duration=info["duration"], width=info["width"], height=info["height"],
+            video_cover=cover, duration=info["duration"], width=info["width"], height=info["height"],
             supports_streaming=True, progress=progress))
     elif upload_as == "audio":
         sent = await _with_floodwait(lambda: client.send_audio(

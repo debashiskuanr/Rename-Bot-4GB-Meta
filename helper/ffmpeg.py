@@ -1,13 +1,10 @@
 # helper\ffmpeg.py
-import time
 import os
 import asyncio
 
 from collections import defaultdict
 
 from PIL import Image
-from hachoir.metadata import extractMetadata
-from hachoir.parser import createParser
 
 import json
 import subprocess
@@ -15,52 +12,12 @@ import subprocess
 from config import LOG_CHANNEL, PORT
 from .ai_language_detector import ai_detect_audio_language
 from .stream_utils import get_hash
-from .media_tools import clean_metadata, fit_thumbnail, probe
+from .media_tools import clean_metadata, probe
 
 from pymediainfo import MediaInfo
 
 
 
-async def fix_thumb(thumb):
-    width = 0
-    height = 0
-    try:
-        if thumb != None:
-            metadata = extractMetadata(createParser(thumb))
-            if metadata.has("width"):
-                width = metadata.get("width")
-            if metadata.has("height"):
-                height = metadata.get("height")
-                fit_thumbnail(thumb)
-    except Exception as e:
-        print(e)
-        thumb = None 
-       
-    return width, height, thumb
-    
-async def take_screen_shot(video_file, output_directory, ttl):
-    out_put_file_name = f"{output_directory}/{time.time()}.jpg"
-    file_genertor_command = [
-        "ffmpeg",
-        "-ss",
-        str(ttl),
-        "-i",
-        video_file,
-        "-vframes",
-        "1",
-        out_put_file_name
-    ]
-    process = await asyncio.create_subprocess_exec(
-        *file_genertor_command,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await process.communicate()
-    e_response = stderr.decode().strip()
-    t_response = stdout.decode().strip()
-    if os.path.lexists(out_put_file_name):
-        return out_put_file_name
-    return None
 
 
 

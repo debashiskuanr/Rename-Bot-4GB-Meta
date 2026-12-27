@@ -4,6 +4,28 @@ from config import *
 from pyrogram import Client, filters
 from helper.date import add_date
 from helper.database import uploadlimit, usertype, addpre, find_one
+from helper.menus import STYLE, ask, esc, keyboard, show
+from helper.progress import humanbytes
+
+
+ADMIN_PAGE = ("<b>🔐 Admin Panel</b>", keyboard(
+    [("🔄 Pipelines", "pipes"), ("📋 Queue", "q:show")],
+    [("👥 Stats", "users"), ("💎 Manage User", "user_ask")],
+    [("📢 Broadcast", "bc_ask"), ("🔁 Restart", "restart_ask")],
+    [("🏠 Home", "home")],
+))
+
+
+@Client.on_message(filters.private & filters.user(ADMINS) & filters.command(["admin_cmds"]))
+async def admincm(bot, message):
+    text, buttons = ADMIN_PAGE
+    await message.answer(text, reply_markup=buttons, **STYLE)
+
+
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex("^admin$"))
+async def admin_panel(bot, query):
+    await query.answer()
+    await show(query.message, *ADMIN_PAGE)
 
 
 
@@ -99,94 +121,92 @@ async def resetpower(bot, message):
     
     
 
-# PREMIUM POWER MODE
-@Client.on_callback_query(filters.regex('^vip1$'))
-async def vip1(bot,update):
-    await update.answer("Piracy is Crime...", show_alert=False)
-    print("📌 Update at vip1",update)
-
-    id = update.message.reply_to_message.text.split("/addpremium")
-    user_id = id[1].replace(" ", "")
-    print("User ID ::",user_id)
-    inlimit  = 21474836500
-    uploadlimit(int(user_id),21474836500)
-    usertype(int(user_id),"🪙 Basic")
-    addpre(int(user_id))
-    await update.message.edit("Added Successfully To Premium Upload Limit 20 GB")
-    await bot.send_message(int(user_id), f"Hey Dear \n\nYou Are Upgraded To <b>🪙 Basic</b>. Check Your Plan Here /myplan")
-
-
-
-@Client.on_callback_query(filters.regex('^vip2$'))
-async def vip2(bot,update):
-    await update.answer("Piracy is Crime...", show_alert=False)
-    id = update.message.reply_to_message.text.split("/addpremium")
-    user_id = id[1].replace(" ", "")
-    inlimit = 53687091200
-    uploadlimit(int(user_id), 53687091200)
-    usertype(int(user_id),"⚡ Standard")
-    addpre(int(user_id))
-    await update.message.edit("Added Successfully To Premium Upload Limit 50 GB")
-    await bot.send_message(int(user_id), f"Hey Dear \n\nYou Are Upgraded To <b>⚡ Standard</b>. Check Your Plan Here /myplan")
+# button: (daily limit in bytes, plan name, answer to the admin, message to the user)
+CONTACT = "\n\n<b>Contact Admin :</b> @FilmyswapOfficial"
+PLANS = {
+    "vip1": (21474836500, "🪙 Basic", "Added Successfully To Premium Upload Limit 20 GB",
+             "You Are Upgraded To <b>🪙 Basic</b>. Check Your Plan Here /myplan"),
+    "vip2": (53687091200, "⚡ Standard", "Added Successfully To Premium Upload Limit 50 GB",
+             "You Are Upgraded To <b>⚡ Standard</b>. Check Your Plan Here /myplan"),
+    "vip3": (107374182400, "💎 Pro", "Added Successfully To Premium Upload Limit 100 GB",
+             "You Are Upgraded To <b>💎 Pro</b>. Check Your Plan Here /myplan"),
+    "cp1": (2147483652, "⚠️ Account Downgraded", "Added Successfully To Upload Limit 2GB",
+            "You Are Downgraded To Cease <b>Limit 2GB</b>. Check Your Plan Here /myplan" + CONTACT),
+    "cp2": (0, "⚠️ Account Downgraded", "Added Successfully To Upload Limit 0GB",
+            "You Are Downgraded To Cease <b>Limit 0GB</b>. Check Your Plan Here /myplan" + CONTACT),
+    "dft": (2147483652, "🆓 Free", "Daily Data Limit Has Been Reset Successfully.\n\nThis Account Has Default 2GB Remaining Capacity",
+            "Your Daily Data Limit Has Been Reset Successfully. Check Your Plan Here /myplan" + CONTACT),
+}
 
 
-
-@Client.on_callback_query(filters.regex('^vip3$'))
-async def vip3(bot,update):
-    await update.answer("Piracy is Crime...", show_alert=False)
-    id = update.message.reply_to_message.text.split("/addpremium")
-    user_id = id[1].replace(" ", "")
-    inlimit = 107374182400
-    uploadlimit(int(user_id), 107374182400)
-    usertype(int(user_id),"💎 Pro")
-    addpre(int(user_id))
-    await update.message.edit("Added Successfully To Premium Upload Limit 100 GB")
-    await bot.send_message(int(user_id), f"Hey Dear \n\nYou Are Upgraded To <b>💎 Pro</b>. Check Your Plan Here /myplan")
-
-
-
-
-
-# CEASE POWER MODE 
-@Client.on_callback_query(filters.regex('^cp1$'))
-async def cp1(bot,update):
-    await update.answer("Piracy is Crime...", show_alert=False)
-    id = update.message.reply_to_message.text.split("/ceasepower")
-    user_id = id[1].replace(" ", "")
-    inlimit  = 2147483652
-    uploadlimit(int(user_id), 2147483652)
-    usertype(int(user_id),"⚠️ Account Downgraded")
-    addpre(int(user_id))
-    await update.message.edit("Added Successfully To Upload Limit 2GB")
-    await bot.send_message(int(user_id), f"Hey Dear \n\nYou Are Downgraded To Cease <b>Limit 2GB</b>. Check Your Plan Here /myplan \n\n<b>Contact Admin :</b> @FilmyswapOfficial")
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex(r"^(vip1|vip2|vip3|cp1|cp2|dft)(?::(\d+))?$"))
+async def set_plan(bot, query):
+    """The user ID is in the button, or in the /addpremium, /ceasepower or /resetpower command it belongs to."""
+    plan, user_id = query.matches[0].groups()
+    if not user_id:
+        user_id = query.message.reply_to_message.text.split()[-1]
+        if not user_id.isdigit():
+            return await query.answer("Add the user's ID to the command, for example: /ceasepower 123456789", show_alert=True)
+    await query.answer()
+    user_id = int(user_id)
+    limit, name, done, note = PLANS[plan]
+    uploadlimit(user_id, limit)
+    usertype(user_id, name)
+    addpre(user_id)
+    await show(query.message, done, keyboard([("🔙 Back", f"user:{user_id}")]))
+    await bot.send_message(user_id, "Hey Dear \n\n" + note)
 
 
+# ------------------------------------------------------------------ "Manage User" pages
 
-@Client.on_callback_query(filters.regex('^cp2$'))
-async def cp2(bot,update):
-    await update.answer("Piracy is Crime...", show_alert=False)
-    id = update.message.reply_to_message.text.split("/ceasepower")
-    user_id = id[1].replace(" ", "")
-    inlimit  = 0
-    uploadlimit(int(user_id), 0)
-    usertype(int(user_id),"⚠️ Account Downgraded")
-    addpre(int(user_id))
-    await update.message.edit("Added Successfully To Upload Limit 0GB")
-    await bot.send_message(int(user_id), f"Hey Dear \n\nYou Are Downgraded To Cease <b>Limit 0GB</b>. Check Your Plan Here /myplan \n\n<b>Contact Admin :</b> @FilmyswapOfficial")
+def user_page(user_id):
+    user = find_one(user_id)
+    if not user or "usertype" not in user:
+        return "❌ This user has not started the bot yet.", keyboard([("🔍 Another User", "user_ask"), ("🔙 Admin", "admin")])
+    text = (
+        f"<b>💎 User</b> <a href='tg://user?id={user_id}'>{user_id}</a>\n\n"
+        f"<b>Plan:</b> {esc(user['usertype'])}\n"
+        f"<b>Daily limit:</b> {humanbytes(user['uploadlimit']) or '0 B'}\n"
+        f"<b>Used today:</b> {humanbytes(user['used_limit']) or '0 B'}"
+    )
+    return text, keyboard(
+        [("🪙 Basic", f"vip1:{user_id}"), ("⚡ Standard", f"vip2:{user_id}"), ("💎 Pro", f"vip3:{user_id}")],
+        [("⬇️ Limit 2GB", f"cp1:{user_id}"), ("⛔ Limit 0GB", f"cp2:{user_id}")],
+        [("♻️ Reset To Free", f"dft:{user_id}"), ("✉️ Message", f"msg:{user_id}")],
+        [("🔍 Another User", "user_ask"), ("🔙 Admin", "admin")],
+    )
 
 
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex("^user_ask$"))
+async def ask_user_id(bot, query):
+    await query.answer()
+
+    async def save(bot, message):
+        if not message.text.strip().isdigit():
+            return "❌ That is not a user ID. It has only numbers.", keyboard([("🔁 Try Again", "user_ask"), ("🔙 Admin", "admin")])
+        return user_page(int(message.text))
+
+    await ask(query, "<b>💎 Manage User</b>\n\nSend me the user's ID.", save, "admin")
 
 
-# RESET POWER MODE
-@Client.on_callback_query(filters.regex('^dft$'))
-async def dft(bot,update):
-    await update.answer("Piracy is Crime...", show_alert=False)
-    id = update.message.reply_to_message.text.split("/resetpower")
-    user_id = id[1].replace(" ", "")
-    inlimit = 2147483652
-    uploadlimit(int(user_id), 2147483652)
-    usertype(int(user_id),"🆓 Free")
-    addpre(int(user_id))
-    await update.message.edit("Daily Data Limit Has Been Reset Successfully.\n\nThis Account Has Default 2GB Remaining Capacity")
-    await bot.send_message(int(user_id), f"Hey Dear \n\nYour Daily Data Limit Has Been Reset Successfully. Check Your Plan Here /myplan\n\n<b>Contact Admin :</b> @FilmyswapOfficial")
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex(r"^user:(\d+)$"))
+async def open_user(bot, query):
+    await query.answer()
+    await show(query.message, *user_page(int(query.matches[0].group(1))))
 
+
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex(r"^msg:(\d+)$"))
+async def ask_user_message(bot, query):
+    await query.answer()
+    user_id = int(query.matches[0].group(1))
+
+    async def save(bot, message):
+        try:
+            await bot.send_message(user_id, message.text)
+            result = "✅ Message sent"
+        except Exception as e:
+            result = f"❌ Not sent: {esc(e)}"
+        text, buttons = user_page(user_id)
+        return f"{result}\n\n{text}", buttons
+
+    await ask(query, f"<b>✉️ Message to {user_id}</b>\n\nSend me the text.", save, f"user:{user_id}")

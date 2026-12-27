@@ -11,6 +11,7 @@ from helper.database import insert, find_one, used_limit, usertype, uploadlimit,
 from pyrogram.file_id import FileId
 from helper.database import daily as daily_
 from helper.date import check_expi
+from helper.menus import home_rows
 from config import *
 
 token = BOT_TOKEN
@@ -34,6 +35,7 @@ async def start(client, message):
     text = f"""Hello {message.from_user.mention} \n\n➻ This Is An Advanced And Yet Powerful Rename Bot.\n\n➻ Using This Bot You Can Rename And Change Thumbnail Of Your Files.\n\n➻ You Can Also Convert Video To File Aɴᴅ File To Video.\n\n➻ This Bot Also Supports Custom Thumbnail And Custom Caption.\n\n<b>Bot Is Made By @Filmyswap123</b>"""
     
     button = InlineKeyboardMarkup([
+        *home_rows(user_id),
         [InlineKeyboardButton("📢 Updates", url="https://t.me/Filmyswap_Bots"),
         InlineKeyboardButton("💬 Support", url="https://t.me/Filmyswap_Support")],
         [InlineKeyboardButton("🛠️ Help", callback_data='help'),
