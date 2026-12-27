@@ -38,6 +38,8 @@ def picture_settings(user):
         "wm_size": user.get("wm_size", "M"),
         "wm_color": user.get("wm_color", "white"),
         "wm_strength": user.get("wm_strength", "strong"),
+        "wm_bar": bool(user.get("wm_bar")),
+        "wm_cover": user.get("wm_cover", True),  # on the cover too, or only on the thumbnail?
     }
 
 
@@ -71,8 +73,9 @@ def _make_both(path, s, folder):
     img = Image.open(path).convert("RGB")
     if s["wm"]:
         img = watermark(img, s)
-        path = os.path.join(folder, "marked.jpg")
-        img.save(path, "JPEG", quality=92)
+        if s["wm_cover"]:
+            path = os.path.join(folder, "marked.jpg")
+            img.save(path, "JPEG", quality=92)
     # a small picture is no better as a cover than as a thumbnail
     cover = path if max(img.size) > THUMB_SIDE else None
     return _save_thumbnail(img, os.path.join(folder, "thumb.jpg")), cover
@@ -116,12 +119,27 @@ def watermark(img, s):
     outline = (255, 255, 255) if s["wm_color"] == "black" else (0, 0, 0)
     x, y = WM_PLACES[s["wm_place"]]
     margin = min(w, h) * 0.04
+    across, side = margin + x * (w - 2 * margin), "lmr"[int(x * 2)]
     layer = Image.new("RGBA", img.size)
-    ImageDraw.Draw(layer).text(
-        (margin + x * (w - 2 * margin), margin + y * (h - 2 * margin)), s["wm_text"], font=font,
-        anchor="lmr"[int(x * 2)] + "amd"[int(y * 2)], align=("left", "center", "right")[int(x * 2)],
-        spacing=font.size * 0.2, fill=(*color, alpha),
-        stroke_width=max(1, round(font.size * 0.08)), stroke_fill=(*outline, alpha))
+    draw = ImageDraw.Draw(layer)
+    if s["wm_bar"]:  # one bar for each line, as wide as its text; the letters need no outline then
+        lines = s["wm_text"].split("\n")
+        _, up, _, down = font.getbbox("Ag" + "".join(lines), anchor="ls")  # from the baseline
+        space = font.size * 0.08
+        row = round(down - up + 2 * space)
+        top = round(margin + y * (h - 2 * margin - row * len(lines)))
+        for line in lines:
+            place = dict(xy=(across, top + space - up), text=line, font=font, anchor=side + "s")
+            x0, _, x1, _ = draw.textbbox(**place)
+            draw.rectangle((x0 - font.size * 0.18, top, x1 + font.size * 0.18, top + row - 1), fill=(*outline, alpha))
+            draw.text(**place, fill=(*color, alpha))
+            top += row
+    else:
+        draw.text(
+            (across, margin + y * (h - 2 * margin)), s["wm_text"], font=font,
+            anchor=side + "amd"[int(y * 2)], align=("left", "center", "right")[int(x * 2)],
+            spacing=font.size * 0.2, fill=(*color, alpha),
+            stroke_width=max(1, round(font.size * 0.08)), stroke_fill=(*outline, alpha))
     return Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
 
 

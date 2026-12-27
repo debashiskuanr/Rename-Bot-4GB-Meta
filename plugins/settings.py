@@ -71,7 +71,9 @@ def watermark_page(user_id):
         [("✏️ Change text", "wm_text"), ("👁 Preview", "wm_preview")],
         places[:3], places[3:6], places[6:],
         [(f"Size: {s['wm_size']}", "wm_next:size"), (f"Color: {s['wm_color']}", "wm_next:color")],
-        [(f"Opacity: {WM_STRENGTHS[s['wm_strength']]:.0%}", "wm_next:strength")],
+        [(f"Opacity: {WM_STRENGTHS[s['wm_strength']]:.0%}", "wm_next:strength"),
+         (f"Bar: {'on' if s['wm_bar'] else 'off'}", "wm_next:bar")],
+        [(f"Watermark on cover: {'on' if s['wm_cover'] else 'off'}", "wm_next:cover")],
         [("🔙 Thumbnail", "thumbnail")],
     )
 
@@ -165,11 +167,12 @@ async def place_watermark(bot, query):
     await show(query.message, *watermark_page(query.from_user.id))
 
 
-@Client.on_callback_query(filters.regex("^wm_next:(size|color|strength)$"))
+@Client.on_callback_query(filters.regex("^wm_next:(size|color|strength|bar|cover)$"))
 async def next_choice(bot, query):
-    """Size, colour and opacity (strength): each press goes to the next choice."""
+    """Size, colour, opacity (strength), the bar behind the text, on the cover or not: each press goes to the next choice."""
     user_id, setting = query.from_user.id, "wm_" + query.matches[0].group(1)
-    choices = list({"wm_size": WM_SIZES, "wm_color": WM_COLORS, "wm_strength": WM_STRENGTHS}[setting])
+    choices = list({"wm_size": WM_SIZES, "wm_color": WM_COLORS, "wm_strength": WM_STRENGTHS,
+                    "wm_bar": (False, True), "wm_cover": (False, True)}[setting])
     now = choices.index(picture_settings(_user(user_id))[setting])
     setpicture(user_id, **{setting: choices[(now + 1) % len(choices)]})
     await query.answer("Saved ✅")
@@ -207,7 +210,8 @@ async def preview_watermark(bot, query):
         return await query.answer("Set the text first.", show_alert=True)
     await query.answer()
     await bot.send_photo(query.message.chat.id, await asyncio.to_thread(sample_picture, s),
-                         caption="👁 Your watermark on a sample cover. The thumbnail is a small copy of it.",
+                         caption="👁 Your watermark on a sample cover. The thumbnail is a small copy of it." if s["wm_cover"]
+                         else "👁 Your watermark on a sample thumbnail. The cover stays without it.",
                          reply_markup=keyboard([("✖️ Close", "cancel")]))
 
 
