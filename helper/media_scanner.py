@@ -1,4 +1,5 @@
 # helper/media_scanner.py
+import logging
 import os
 import tempfile
 from pymediainfo import MediaInfo
@@ -53,7 +54,7 @@ async def extract_media_info(client, message):
         return text
 
     except Exception as e:
-        print(f"❌ [Media Scanner] Error during media scan: {e}")
+        logging.exception("The media scan failed")
         return f"❌ Error scanning file: {e}"
     finally:
         # ALWAYS clean up the temp file

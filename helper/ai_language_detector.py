@@ -113,10 +113,10 @@ def get_model():
             _model = WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=2)
             print("✅ Faster-Whisper model loaded successfully on CPU!")
         else:
-            print(f"❌ Failed to load model: {e}")
+            logger.exception("The AI model could not be loaded")
             _model_failed = True
-    except Exception as e:
-        print(f"❌ Failed to load model: {e}")
+    except Exception:
+        logger.exception("The AI model could not be loaded")
         _model_failed = True
     return _model
 
@@ -145,7 +145,7 @@ async def ai_detect_languages(source, info):
                     with open(f"{folder}/{i}_{n}", "rb") as f:
                         sound[n] += f.read()
     if not any(sound):
-        print("❌ ffmpeg ::", err.decode(errors="ignore")[-500:])
+        logger.error("ffmpeg could not read the sound: %s", err.decode(errors="ignore")[-500:])
         raise RuntimeError("The sound could not be read")
     return [await asyncio.to_thread(_listen, model, track) for track in sound]
 

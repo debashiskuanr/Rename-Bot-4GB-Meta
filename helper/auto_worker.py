@@ -197,11 +197,10 @@ async def _read_safely(pid):
     except FloodWait as e:
         await asyncio.sleep(e.value + 2)
         _posted.set()
-    except Exception as e:
-        log.warning("Reading the source of #%s failed: %s", pid, e)
+    except Exception:
         p = _pipe(pid)
-        if p and p["enabled"]:
-            await _paused_without_rights(p)
+        if not (p and p["enabled"] and await _paused_without_rights(p)):
+            log.exception("Reading the source of Auto Rename #%s failed", pid)
 
 
 def _pipe(pid):
@@ -379,31 +378,38 @@ async def _warm_peers(client):
 
 
 async def _run():
-    await qdb.ensure_indexes()
-    await qdb.upgrade_old_pipelines()
-    await reload_sources()
-    if _user:
-        await _warm_peers(_user)
-    reset = await qdb.reset_interrupted()
-    if reset:
-        log.info("Re-queued %s job(s) interrupted by the last shutdown", reset)
-    _tasks.append(asyncio.create_task(_read_loop(), name="auto-reader"))
-    log.info("Auto worker started")
+    """Prepare and work. After an error (for example, no database) both start again."""
+    reader = None
     while True:
         try:
-            if await qdb.is_paused():
-                await _sleep_or_wake(5)
-                continue
-            job = await qdb.claim_next()
-            if not job:
-                await _sleep_or_wake(15)
-                continue
-            await _process_safely(job)
-        except asyncio.CancelledError:
-            raise
+            await qdb.ensure_indexes()
+            await qdb.upgrade_old_pipelines()
+            await reload_sources()
+            reset = await qdb.reset_interrupted()
+            if reset:
+                log.info("Re-queued %s interrupted job(s)", reset)
+            if not reader:
+                if _user:
+                    await _warm_peers(_user)
+                reader = asyncio.create_task(_read_loop(), name="auto-reader")
+                _tasks.append(reader)
+                log.info("Auto worker started")
+            await _work()
         except Exception:
-            log.exception("Worker loop error")
+            log.exception("The Auto Rename worker had an error and starts again")
             await asyncio.sleep(10)
+
+
+async def _work():
+    while True:
+        if await qdb.is_paused():
+            await _sleep_or_wake(5)
+            continue
+        job = await qdb.claim_next()
+        if not job:
+            await _sleep_or_wake(15)
+            continue
+        await _process_safely(job)
 
 
 async def _sleep_or_wake(seconds):
@@ -430,13 +436,14 @@ async def _process_safely(job):
     except Exception as e:
         final = isinstance(e, PermanentError)
         error = str(e) if final else f"{type(e).__name__}: {e}"
-        if not final:
-            log.exception("Job #%s failed", job["jid"])
         pipe = await qdb.get_pipeline(job["pid"])
         if pipe and await _paused_without_rights(pipe):
             await qdb.requeue(job["_id"])
-        elif await qdb.fail(job, error, retry=not final):
-            await _notify_failure(job, error)
+        else:
+            if not final:
+                log.exception("Auto Rename #%s: file #%s failed (%s)", job["pid"], job["jid"], job.get("file_name"))
+            if await qdb.fail(job, error, retry=not final):
+                await _notify_failure(job, error)
     finally:
         _current["job"], _current["cancel"] = None, False
         shutil.rmtree(workdir, ignore_errors=True)

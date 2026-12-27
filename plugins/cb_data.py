@@ -1,6 +1,7 @@
 # Rename-Bot-4GB-Meta-main\plugins\cb_data.py
 import functools
 import html
+import logging
 import os
 import shutil
 from helper.name_cleaner import safe_name, split_ext
@@ -60,7 +61,7 @@ def _rename_job(handler):
         except Exception as e:
             used_limit(user_id, max(0, find_one(user_id)["used_limit"] - file.file_size))
             if not job.cancelled:
-                print("Rename failed ::", type(e).__name__, e)
+                logging.exception("Renaming a file of user %s failed (%s)", user_id, file.file_name)
                 await ms.edit(str(e))
         finally:
             del running[key]
@@ -283,7 +284,7 @@ async def ai_detect_language_handler(bot, update):
     try:
         lang_results = await smart_language_detection(message, ms)
     except Exception as e:
-        print(f"❌ detect_language_handler error: {e}")
+        logging.exception("Detecting the language failed")
         await ms.edit(f"<b>❌ Error while detecting language:</b>\n<code>{html.escape(str(e))}</code>")
         return
 
@@ -428,7 +429,7 @@ async def detect_language_callback(bot, update):
         await update.message.reply_text(result_text)
         
     except Exception as e:
-        print(f"❌ [Callback] Unexpected error: {e}")
+        logging.exception("The media scan failed")
         await update.message.reply_text(f"❌ An unexpected error occurred: {e}")
         
     finally:

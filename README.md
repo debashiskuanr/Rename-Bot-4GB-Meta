@@ -18,7 +18,7 @@
 * `API_HASH` - Get API HASH From <a href="https://my.telegram.org" target="/blank">Telegram Auth</a>
 * `BOT_TOKEN` - Get BOT TOKEN From <a href="https://t.me/BotFather" target="/blank">Bot Father</a>
 * `ADMIN` - Add Your User ID, If Multiple Is Use Space To Split
-* `LOG_CHANNEL` - Bot Logs Channel To Sending User Data & 4GB Premium Client To Use, Id Must Startswith -100 & Make Sure Bot Is Admin In This Channel
+* `LOG_CHANNEL` - Bot Logs Channel To Sending User Data, Errors & 4GB Premium Client To Use, Id Must Startswith -100 & Make Sure Bot Is Admin In This Channel
 * `DATABASE_URL` - Mongo Database URL From <a href="https://cloud.mongodb.com" target="/blank">Mongo DB</a>
 * `DATABASE_NAME`  - Your Mongo Database Name From Mongo DB (Optional)
 * `FORCE_SUBS` - Your Force Subscribe Channel Username Without @ Or Its Numeric ID (Optional)

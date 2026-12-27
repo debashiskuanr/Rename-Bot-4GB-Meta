@@ -7,6 +7,7 @@ from collections import defaultdict
 from PIL import Image
 
 import json
+import logging
 import subprocess
 # from .geminiAI import get_metadata_from_gemini
 from config import LOG_CHANNEL, PORT
@@ -28,8 +29,8 @@ async def add_metadata(input_path, output_path, metadata, ms):
     try:
         if await clean_metadata(input_path, output_path, metadata or ""):
             return output_path
-    except Exception as e:
-        print(f"Error occurred while adding metadata: {str(e)}")
+    except Exception:
+        logging.exception("Adding the metadata failed")
     running[ms.chat.id, ms.id].note = "<i>Failed To Add Metadata, Sending The Plain Renamed File ❌</i>"
     return None
 
@@ -47,8 +48,8 @@ async def ai_rename_file(file_path, file_name, caption, template, listen=True):
         try:
             heard = await ai_detect_languages(file_path, info)
             details = read_details(file_name, caption, info, [h and h[0] for h in heard])
-        except Exception as e:
-            print("❌ The AI could not listen to the file ::", e)
+        except Exception:
+            logging.exception("The AI could not listen to the file")
     return new_name(template, details, ext)
 
 
@@ -140,8 +141,8 @@ async def probe_media_with_ffprobe(client, message, temp_dir="downloads"):
             print("❌ JSON parse error:", e)
             return None
 
-    except Exception as e:
-        print("❌ Exception in probe_media_with_ffprobe:", e)
+    except Exception:
+        logging.exception("ffprobe failed")
         return None
 
     finally:

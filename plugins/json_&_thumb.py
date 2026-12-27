@@ -1,7 +1,7 @@
 from pyrogram import Client, filters, raw, types
 from pyrogram.enums import ButtonStyle, ParseMode
 from pyrogram.file_id import FileId, FileUniqueType, b64_encode, rle_encode
-import os, json, math, struct
+import logging, os, json, math, struct
 from datetime import datetime
 from enum import Enum
 from html import escape
@@ -65,6 +65,7 @@ async def download_thumb(client, message):
         else:
             await ms.edit("⚠️ No thumbnail available for this media.")
     except Exception as e:
+        logging.exception("Sending a thumbnail failed")
         await message.answer(f"⚠️ Error: {e}")
 
 
@@ -86,6 +87,7 @@ async def download_cover(client, message):
         os.remove(cover_path)
         await ms.delete()
     except Exception as e:
+        logging.exception("Sending a cover failed")
         await message.answer(f"⚠️ Error: {e}")
 
 
@@ -208,4 +210,5 @@ async def jsondump(client, message):
             )
 
     except Exception as e:
+        logging.exception("The JSON dump failed")
         await message.reply(f"⚠️ Error: {e}")

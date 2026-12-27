@@ -1,4 +1,5 @@
 # plugins\filedetect.py
+import logging
 from pyrogram import Client, filters
 from pyrogram.enums import MessageMediaType
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ForceReply, ReplyParameters
@@ -97,6 +98,6 @@ async def ai_rename(bot, update):
             reply_parameters=ReplyParameters(message_id=file.id),
             reply_markup=InlineKeyboardMarkup(button)
         )
-    except Exception as e:
-        print("Error at ai renamer send msg :",e)
+    except Exception:
+        logging.exception("The AI rename page could not be sent")
 

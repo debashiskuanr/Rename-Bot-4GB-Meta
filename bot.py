@@ -8,6 +8,7 @@ from plugins.cb_data import app as Client2
 from config import *
 from server import start_web_server
 from helper import auto_worker
+from helper.error_log import error_log
 
 # Set up logging
 logging.basicConfig(
@@ -15,6 +16,7 @@ logging.basicConfig(
     format="%(asctime)s - %(levelname)s - %(message)s"
 )
 logging.getLogger("pyrogram").setLevel(logging.ERROR)
+logging.getLogger().addHandler(error_log)
 
 # Kurigram already handles the newer (-100 + 13 digit) channel IDs, so the old
 # pyrogram.utils.MIN_CHAT_ID / MIN_CHANNEL_ID override is no longer needed.
@@ -40,11 +42,13 @@ async def _premium_channel_post(client, message):
 async def main():
     started = []
     premium = None
+    errors = None
     try:
         # 1. Start the main bot client
         await bot.start()
         started.append(bot)
         logging.info("✅ Main Bot started successfully")
+        errors = asyncio.create_task(error_log.run(bot))
 
         # 2. Start the premium string session client (if it exists)
         if STRING_SESSION:
@@ -77,9 +81,18 @@ async def main():
 
         # 6. Keep the bot alive and listening for messages
         await idle()
+    except Exception:
+        logging.exception("The bot stops because of an error")
+        raise
     finally:
         # 7. Stop everything gracefully when shutting down
         await auto_worker.stop()
+        if errors:
+            errors.cancel()
+            try:
+                await asyncio.wait_for(error_log.send(bot), 15)
+            except asyncio.TimeoutError:
+                pass
         for app in reversed(started):
             await app.stop()
         if started:
