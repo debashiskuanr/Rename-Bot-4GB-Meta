@@ -8,8 +8,8 @@ from pyrogram import Client, StopPropagation, filters
 from helper.ask import cancel_ask
 from helper.database import addcaption, delcaption, delthumb, find_one, insert, setmeta, setmetacode, setpicture
 from helper.menus import STYLE, ask, esc, keyboard, show, waiting
-from helper.pictures import (WM_COLORS, WM_MAX_LENGTH, WM_PLACES, WM_SIZES, WM_STRENGTHS, picture_order,
-                             picture_settings, sample_picture, undrawable)
+from helper.pictures import (WM_COLORS, WM_MAX_LENGTH, WM_MAX_LINES, WM_PLACES, WM_SIZES, WM_STRENGTHS,
+                             picture_order, picture_settings, sample_picture, undrawable)
 from script import script
 
 
@@ -81,7 +81,7 @@ def watermark_page(user_id):
     if not s["wm_text"]:
         return "<b>💧 Watermark</b>\n\nYour text, drawn on the cover and the thumbnail of each file.", keyboard(
             [("✏️ Set the text", "wm_text")], [("🔙 Thumbnail", "thumbnail")])
-    text = f"<b>💧 Watermark</b>\n\n<b>Text:</b> <code>{esc(s['wm_text'])}</code>\n\nUse the arrows to choose its place."
+    text = f"<b>💧 Watermark</b>\n\n<b>Text:</b>\n<code>{esc(s['wm_text'])}</code>\n\nUse the arrows to choose its place."
     if s["wm"] and s["mine"] and not s["wm_photo"]:
         text += "\n\n⚠️ You use your own photo for every file, and the watermark is off for it."
     places = [("✅" if place == s["wm_place"] else arrow, f"wm_place:{place}") for place, arrow in ARROWS.items()]
@@ -205,20 +205,23 @@ async def ask_watermark(bot, query):
     await query.answer()
 
     async def save(bot, message):
-        text = " ".join(message.text.split())
-        bad, error = undrawable(text), None
-        if len(text) > WM_MAX_LENGTH:
-            error = f"That is {len(text)} characters. The limit is {WM_MAX_LENGTH}."
+        lines = [" ".join(line.split()) for line in message.text.splitlines() if line.strip()]
+        bad, error, longest = undrawable("".join(lines)), None, max(map(len, lines))
+        if len(lines) > WM_MAX_LINES:
+            error = f"That is {len(lines)} lines. The limit is {WM_MAX_LINES}."
+        elif longest > WM_MAX_LENGTH:
+            error = f"One line has {longest} characters. The limit is {WM_MAX_LENGTH}."
         elif bad:
             error = f"I can't draw these: {esc(' '.join(bad))}\n\nPlease use English letters, numbers and signs like @ . - _ |"
         if error:
             return f"❌ {error}", keyboard([("🔁 Try Again", "wm_text"), ("🔙 Watermark", "watermark")])
-        setpicture(message.from_user.id, wm_text=text, wm=True)
+        setpicture(message.from_user.id, wm_text="\n".join(lines), wm=True)
         page, buttons = watermark_page(message.from_user.id)
         return "✅ Saved\n\n" + page, buttons
 
-    await ask(query, f"<b>💧 Watermark</b>\n\nSend me the text to draw on the pictures, up to {WM_MAX_LENGTH} characters.\n\n"
-                     "Example: <code>@MyChannel</code>", save, "watermark")
+    await ask(query, f"<b>💧 Watermark</b>\n\nSend me the text to draw on the pictures: up to {WM_MAX_LINES} lines "
+                     f"of {WM_MAX_LENGTH} characters.\n\n<b>Example:</b>\n<code>Telegram : MyChannel\nWebsite : MySite.com</code>",
+              save, "watermark")
 
 
 @Client.on_callback_query(filters.regex("^wm_preview$"))

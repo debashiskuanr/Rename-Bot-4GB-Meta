@@ -13,7 +13,8 @@ log = logging.getLogger(__name__)
 
 THUMB_SIDE = 320            # Telegram's limits for a thumbnail
 THUMB_BYTES = 200 * 1024
-WM_MAX_LENGTH = 40
+WM_MAX_LENGTH = 40          # characters in each line
+WM_MAX_LINES = 3
 
 # Watermark choices
 WM_SIZES = {"S": 0.055, "M": 0.08, "L": 0.11}  # text height, as a share of the picture's shorter side
@@ -116,10 +117,11 @@ async def _grab_frame(video_path, out_path):
 # ------------------------------------------------------------------ watermark
 
 def watermark(img, s):
-    """The picture with the user's text on it. The text grows with the picture and always fits its width."""
+    """The picture with the user's text (one or more lines) on it. It grows with the picture and always fits its width."""
     w, h = img.size
     size = max(8, round(min(w, h) * WM_SIZES[s["wm_size"]]))
-    too_wide = ImageFont.load_default(size).getlength(s["wm_text"]) / (w * 0.92)
+    font = ImageFont.load_default(size)
+    too_wide = max(font.getlength(line) for line in s["wm_text"].split("\n")) / (w * 0.92)
     font = ImageFont.load_default(max(1, int(size / max(1, too_wide))))
     color, alpha = WM_COLORS[s["wm_color"]], round(255 * WM_STRENGTHS[s["wm_strength"]])
     outline = (255, 255, 255) if s["wm_color"] == "black" else (0, 0, 0)
@@ -128,7 +130,8 @@ def watermark(img, s):
     layer = Image.new("RGBA", img.size)
     ImageDraw.Draw(layer).text(
         (margin + x * (w - 2 * margin), margin + y * (h - 2 * margin)), s["wm_text"], font=font,
-        anchor="lmr"[int(x * 2)] + "amd"[int(y * 2)], fill=(*color, alpha),
+        anchor="lmr"[int(x * 2)] + "amd"[int(y * 2)], align=("left", "center", "right")[int(x * 2)],
+        spacing=font.size * 0.2, fill=(*color, alpha),
         stroke_width=max(1, round(font.size * 0.08)), stroke_fill=(*outline, alpha))
     return Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
 
