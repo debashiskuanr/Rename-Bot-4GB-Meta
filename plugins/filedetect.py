@@ -3,6 +3,7 @@ import logging
 from pyrogram import Client, filters
 from pyrogram.enums import MessageMediaType
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, ForceReply, ReplyParameters
+from helper.database import dateupdate
 from helper.name_cleaner import KNOWN_EXTS, safe_name, split_ext
 
 
@@ -98,6 +99,7 @@ async def ai_rename(bot, update):
             reply_parameters=ReplyParameters(message_id=file.id),
             reply_markup=InlineKeyboardMarkup(button)
         )
+        dateupdate(message.chat.id, int(message.date.timestamp()))  # the user must wait before the next file
     except Exception:
         logging.exception("The AI rename page could not be sent")
 
