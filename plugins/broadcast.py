@@ -18,7 +18,8 @@ async def broadcast(bot, message):
 
 
 def _user_ids(bot):
-    return [i for i in getid() if i != bot.me.id]  # the bot's own entry holds the rename stats
+    """Only users: the list also has channels (numbers below 0) and the bot's own entry with the rename stats."""
+    return [i for i in getid() if i > 0 and i != bot.me.id]
 
 
 async def _send_to_all(bot, post, ms):
@@ -45,6 +46,8 @@ async def _send_to_all(bot, post, ms):
             await ms.edit(f"Message Sent To {success} Chats. \n\n{failed} Chats Failed On Receiving Message. \n\nTotal - {tot}")
         except FloodWait as e:
             await asyncio.sleep(e.value)
+        except Exception:
+            pass  # for example, the status message was deleted: the other users still get the post
 
 
 @Client.on_callback_query(filters.user(ADMINS) & filters.regex("^bc_ask$"))
