@@ -1,7 +1,7 @@
 # helper\database.py
 import pymongo
 import os
-from helper.date import add_date
+from helper.date import add_date, day_start
 from config import *
 mongo = pymongo.MongoClient(DATABASE_URL)
 db = mongo[DATABASE_NAME]
@@ -114,6 +114,12 @@ def addpredata(chat_id):
 
 def daily(chat_id, date):
     dbcol.update_one({"_id": chat_id}, {"$set": {"daily": date}})
+
+def new_day(chat_id):
+    """Every day the used amount starts at 0 again. Call this before reading it."""
+    if find_one(chat_id)["daily"] != day_start():
+        daily(chat_id, day_start())
+        used_limit(chat_id, 0)
 
 def find(chat_id):
     id = {"_id": chat_id}

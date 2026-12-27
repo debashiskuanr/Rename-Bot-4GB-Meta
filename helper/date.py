@@ -12,6 +12,9 @@ def add_date():
 	normal_date = datetime.fromtimestamp(epcho).strftime('%Y-%m-%d')
 	return epcho , normal_date
 
+def day_start():
+	return int(time.mktime(date.today().timetuple()))
+
 def check_expi(saved_date):
 	today = date.today()
 	pattern = '%Y-%m-%d'

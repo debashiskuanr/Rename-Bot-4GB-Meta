@@ -49,8 +49,17 @@ def _rename_job(handler):
         new_filename = safe_name(ms.text.split(":-", 1)[1])
         file = ms.reply_to_message.document or ms.reply_to_message.video or ms.reply_to_message.audio
         user_id = update.from_user.id
+        new_day(user_id)
+        user = find_one(user_id)
+        limit, used = user["uploadlimit"], user["used_limit"]
+        if used + file.file_size > limit:  # there was room when it was sent, but other files were renamed since
+            return await ms.reply_text(
+                f"<b>Your Daily Limit Is Reached.</b>\n\n<b>This File :</b> {humanbytes(file.file_size)}\n"
+                f"<b>Left Today :</b> {humanbytes(max(0, limit - used)) or '0 B'} Of {humanbytes(limit) or '0 B'}\n\n"
+                + ("Press The Button Above Again Tomorrow, Or Upgrade Your Plan." if file.file_size <= limit else "Upgrade Your Plan To Rename This File."),
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("💳 Upgrade", callback_data="upgrade")]]))
         workdir = f"downloads/{ms.chat.id}_{ms.id}"
-        used_limit(user_id, find_one(user_id)["used_limit"] + file.file_size)
+        used_limit(user_id, used + file.file_size)
         job = running[key] = Job()
         try:
             async with live_status(ms, job):

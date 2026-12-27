@@ -1,12 +1,8 @@
 # plugins\myplan.py
-import time, datetime
 from pyrogram import Client, filters
-from helper.database import find_one, used_limit
-from helper.database import daily as daily_
+from helper.database import find_one, new_day
 from datetime import datetime
-from datetime import date as date_
 from helper.progress import humanbytes
-from helper.database import daily as daily_
 from helper.date import check_expi
 from helper.database import uploadlimit, usertype
 from helper.menus import STYLE, keyboard, show
@@ -15,16 +11,7 @@ from helper.menus import STYLE, keyboard, show
 
 
 def plan_page(person):
-    used_ = find_one(person.id)
-    daily = used_["daily"]
-    expi = daily - \
-        int(time.mktime(time.strptime(str(date_.today()), '%Y-%m-%d')))
-    if expi != 0:
-        today = date_.today()
-        pattern = '%Y-%m-%d'
-        epcho = int(time.mktime(time.strptime(str(today), pattern)))
-        daily_(person.id, epcho)
-        used_limit(person.id, 0)
+    new_day(person.id)
     _newus = find_one(person.id)
     used = _newus["used_limit"]
     limit = _newus["uploadlimit"]

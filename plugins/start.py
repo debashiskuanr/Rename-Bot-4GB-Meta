@@ -1,5 +1,4 @@
 # plugins\start.py
-from datetime import date as date_
 import os, re, datetime, random, asyncio, time, humanize
 from script import *
 from pyrogram.errors.exceptions.bad_request_400 import UserNotParticipant
@@ -7,9 +6,8 @@ from pyrogram import Client, filters, enums
 from pyrogram.types import (InlineKeyboardButton, InlineKeyboardMarkup)
 from helper.progress import humanbytes
 from helper.database import botdata, find_one, total_user
-from helper.database import insert, find_one, used_limit, usertype, uploadlimit, addpredata, total_rename, total_size
+from helper.database import insert, find_one, new_day, usertype, uploadlimit, addpredata, total_rename, total_size
 from pyrogram.file_id import FileId
-from helper.database import daily as daily_
 from helper.date import check_expi
 from helper.menus import home_rows
 from config import *
@@ -130,7 +128,6 @@ async def process_user_upload(client, message):
     user_deta = find_one(user_id)
     used_date = user_deta["date"]
     buy_date = user_deta["prexdate"]
-    daily = user_deta["daily"]
     paid = buy_date and check_expi(buy_date)
 
     c_time = time.time()
@@ -167,15 +164,7 @@ Flood Control Is Active So Please Wait For {ltime}</b>
             cover_button.append(InlineKeyboardButton("🖼  𝗗𝗼𝘄𝗻𝗹𝗼𝗮𝗱 𝗖𝗼𝘃𝗲𝗿", callback_data="getcover"))
         value = 2147483648
 
-        expi = daily - int(time.mktime(time.strptime(str(date_.today()), '%Y-%m-%d')))
-
-        if expi != 0:
-            today = date_.today()
-            pattern = '%Y-%m-%d'
-            epcho = int(time.mktime(time.strptime(str(today), pattern)))
-            daily_(user_id, epcho)
-            used_limit(user_id, 0)
-
+        new_day(user_id)
         used_ = find_one(user_id)
         used = used_["used_limit"]
         limit = used_["uploadlimit"]
