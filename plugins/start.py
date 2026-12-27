@@ -162,6 +162,9 @@ Flood Control Is Active So Please Wait For {ltime}</b>
         dcid = FileId.decode(file.file_id).dc_id
         filename = file.file_name
         file_id = file.file_id
+        cover_button = []
+        if getattr(file, "video_cover", None):
+            cover_button.append(InlineKeyboardButton("🖼  𝗗𝗼𝘄𝗻𝗹𝗼𝗮𝗱 𝗖𝗼𝘃𝗲𝗿", callback_data="getcover"))
         value = 2147483648
 
         used_ = find_one(user_id)
@@ -246,7 +249,7 @@ __What Do You Want Me To Do With This File ?__
                                 ],
                                 [
                                     InlineKeyboardButton("🖼  𝗗𝗼𝘄𝗻𝗹𝗼𝗮𝗱 𝗧𝗵𝘂𝗺𝗯", callback_data="getthumb"),
-                                    InlineKeyboardButton("🖼  𝗗𝗼𝘄𝗻𝗹𝗼𝗮𝗱 𝗖𝗼𝘃𝗲𝗿", callback_data="getcover")
+                                    *cover_button
                                 ],
                                 [
                                     
@@ -323,7 +326,7 @@ __What Do You Want Me To Do With This File ?__
                         ],
                         [
                             InlineKeyboardButton("🖼  𝗗𝗼𝘄𝗻𝗹𝗼𝗮𝗱 𝗧𝗵𝘂𝗺𝗯", callback_data="getthumb"),
-                            InlineKeyboardButton("🖼  𝗗𝗼𝘄𝗻𝗹𝗼𝗮𝗱 𝗖𝗼𝘃𝗲𝗿", callback_data="getcover")
+                            *cover_button
                         ],
                         [
                             

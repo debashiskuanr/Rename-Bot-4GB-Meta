@@ -3,7 +3,7 @@ import functools
 import os
 import shutil
 from helper.name_cleaner import safe_name, split_ext
-from helper.progress import cancel_rename, progress_for_pyrogram, running
+from helper.progress import Job, cancel_rename, live_status, progress_for_pyrogram, running, step
 from pyrogram import Client, StopTransmission, filters
 from pyrogram.types import (InlineKeyboardButton, InlineKeyboardMarkup, ForceReply, CallbackQuery, ReplyParameters)
 from hachoir.metadata import extractMetadata
@@ -49,15 +49,16 @@ def _rename_job(handler):
         user_id = update.from_user.id
         workdir = f"downloads/{ms.chat.id}_{ms.id}"
         used_limit(user_id, find_one(user_id)["used_limit"] + file.file_size)
-        running[key] = False
+        job = running[key] = Job()
         try:
-            await handler(bot, update, file, new_filename, workdir)
-            if running[key]:
+            async with live_status(ms, job):
+                await handler(bot, update, file, new_filename, workdir)
+            if job.cancelled:
                 raise StopTransmission
             await ms.delete()
         except Exception as e:
             used_limit(user_id, max(0, find_one(user_id)["used_limit"] - file.file_size))
-            if not running[key]:
+            if not job.cancelled:
                 print("Rename failed ::", type(e).__name__, e)
                 await ms.edit(str(e))
         finally:
@@ -72,19 +73,18 @@ async def _fetch(bot, ms, file, new_filename, workdir):
         message=file,
         file_name=f"{workdir}/source/file{split_ext(file.file_name)[1]}",
         progress=progress_for_pyrogram,
-        progress_args=("🚀 Try To Downloading...  ⚡",  ms, time.time())
+        progress_args=("🚀 Try To Downloading...  ⚡", ms)
     )
     if not path:
         raise StopTransmission  # cancelled
 
     if new_filename == "AI_Renamer":
+        step(ms, "🤖 AI Is Detecting The Language...  ⚡")
         new_filename = safe_name(await ai_rename_file(bot, path, file.file_name or "file.mkv"))
 
     final_path = f"{workdir}/{new_filename}"
     _, _, use_metadata, metadata = find(ms.chat.id)
-    if not use_metadata:
-        await ms.edit("🚀 Mode Changing...  ⚡")
-    elif await add_metadata(path, final_path, metadata, ms):
+    if use_metadata and await add_metadata(path, final_path, metadata, ms):
         return final_path, new_filename
     os.rename(path, final_path)
     return final_path, new_filename
@@ -134,8 +134,9 @@ async def vid(bot, update, file, new_filename, workdir):
     print("📌 This is in Video call back data :: ")
     print("file name :",new_filename)
 
-    ms = await update.message.edit("🚀 Try To Download...  ⚡")
+    ms = update.message
     final_path, new_filename = await _fetch(bot, ms, file, new_filename, workdir)
+    step(ms, "🖼 Preparing The Thumbnail...  ⚡")
 
     user_id = int(update.message.chat.id)
     data = find(user_id)
@@ -149,7 +150,7 @@ async def vid(bot, update, file, new_filename, workdir):
     height = file.height if hasattr(file, "height") else 0
     print(width,"x",height)
 
-    metadata = extractMetadata(createParser(final_path))
+    metadata = await asyncio.to_thread(lambda: extractMetadata(createParser(final_path)))
     if metadata:
         if metadata.has("duration"):
             duration = metadata.get("duration").seconds
@@ -169,7 +170,7 @@ async def vid(bot, update, file, new_filename, workdir):
         width, height = info["width"], info["height"]
 
     value = 2090000000
-    await ms.edit("🚀 Try To Upload...  ⚡")
+    step(ms, "🚀 Try To Upload...  ⚡")
     big = file.file_size > value  # too big for a bot: the premium account uploads it to the log channel first
     sent = await (app if big else bot).send_video(
         LOG_CHANNEL if big else update.from_user.id,
@@ -182,7 +183,7 @@ async def vid(bot, update, file, new_filename, workdir):
         height=height,
         caption=caption,
         progress=progress_for_pyrogram,
-        progress_args=("🚀 Try To Uploading...  ⚡",  ms, time.time())
+        progress_args=("🚀 Try To Uploading...  ⚡", ms)
     )
     if big and sent:
         await asyncio.sleep(2)
@@ -194,8 +195,9 @@ async def vid(bot, update, file, new_filename, workdir):
 @Client.on_callback_query(filters.regex("^upload_document$"))
 @_rename_job
 async def doc(bot, update, file, new_filename, workdir):
-    ms = await update.message.edit("🚀 Try To Download...  ⚡")
+    ms = update.message
     final_path, new_filename = await _fetch(bot, ms, file, new_filename, workdir)
+    step(ms, "🖼 Preparing The Thumbnail...  ⚡")
 
     user_id = int(update.message.chat.id)
     data = find(user_id)
@@ -213,7 +215,7 @@ async def doc(bot, update, file, new_filename, workdir):
     ph_path, _ = await _pictures(bot, file, final_path, user_id, workdir)
 
     value = 2090000000
-    await ms.edit("🚀 Try To Upload...  ⚡")
+    step(ms, "🚀 Try To Upload...  ⚡")
     big = file.file_size > value  # too big for a bot: the premium account uploads it to the log channel first
     sent = await (app if big else bot).send_document(
         LOG_CHANNEL if big else update.from_user.id,
@@ -222,7 +224,7 @@ async def doc(bot, update, file, new_filename, workdir):
         thumb=ph_path,
         caption=caption,
         progress=progress_for_pyrogram,
-        progress_args=("🚀 Try To Uploading...  ⚡",  ms, time.time())
+        progress_args=("🚀 Try To Uploading...  ⚡", ms)
     )
     if big and sent:
         await asyncio.sleep(2)
@@ -233,11 +235,12 @@ async def doc(bot, update, file, new_filename, workdir):
 @Client.on_callback_query(filters.regex("^upload_audio$"))
 @_rename_job
 async def aud(bot, update, file, new_filename, workdir):
-    ms = await update.message.edit("🚀 Try To Download...  ⚡")
+    ms = update.message
     final_path, new_filename = await _fetch(bot, ms, file, new_filename, workdir)
+    step(ms, "🖼 Preparing The Thumbnail...  ⚡")
 
     duration = 0
-    metadata = extractMetadata(createParser(final_path))
+    metadata = await asyncio.to_thread(lambda: extractMetadata(createParser(final_path)))
     if metadata and metadata.has("duration"):
         duration = metadata.get('duration').seconds
     user_id = int(update.message.chat.id)
@@ -253,7 +256,7 @@ async def aud(bot, update, file, new_filename, workdir):
 
     ph_path, _ = await _pictures(bot, file, final_path, user_id, workdir)
 
-    await ms.edit("🚀 Try To Upload...  ⚡")
+    step(ms, "🚀 Try To Upload...  ⚡")
     await bot.send_audio(
         update.message.chat.id,
         audio=final_path,
@@ -262,7 +265,7 @@ async def aud(bot, update, file, new_filename, workdir):
         thumb=ph_path,
         duration=duration,
         progress=progress_for_pyrogram,
-        progress_args=("🚀 Try To Uploading...  ⚡",  ms, time.time())
+        progress_args=("🚀 Try To Uploading...  ⚡", ms)
     )
 
 

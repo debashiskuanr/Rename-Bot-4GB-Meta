@@ -13,6 +13,7 @@ from config import LOG_CHANNEL, PORT
 from .ai_language_detector import ai_detect_audio_language
 from .stream_utils import get_hash
 from .media_tools import clean_metadata, probe
+from .progress import running, step
 
 from pymediainfo import MediaInfo
 
@@ -23,17 +24,14 @@ from pymediainfo import MediaInfo
 
 async def add_metadata(input_path, output_path, metadata, ms):
     """Wipe every old tag (title, comments, track names, chapters) and write ours. Languages are kept."""
+    step(ms, "🏷 Cleaning Old Metadata & Adding Yours...  ⚡", os.path.getsize(input_path), output_path)
     try:
-        await ms.edit("<i>Cleaning Old Metadata & Adding Yours ⚡</i>")
         if await clean_metadata(input_path, output_path, metadata or ""):
-            await ms.edit("<i>Metadata Has Been Successfully Added To Your File ✅</i>")
             return output_path
-        await ms.edit("<i>Failed To Add Metadata, Sending The Plain Renamed File ❌</i>")
-        return None
     except Exception as e:
         print(f"Error occurred while adding metadata: {str(e)}")
-        await ms.edit("<i>An Error Occurred While Adding Metadata To Your File ❌</i>")
-        return None
+    running[ms.chat.id, ms.id].note = "<i>Failed To Add Metadata, Sending The Plain Renamed File ❌</i>"
+    return None
 
 
 async def ai_rename_file(bot, file_path, file_name):

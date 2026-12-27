@@ -76,28 +76,15 @@ async def download_cover(client, message):
         if not replied or not replied.media:
             return await message.answer("⚠️ Please reply to a media file first.")
 
+        if not (replied.video and replied.video.video_cover):
+            return await message.answer("⚠️ No cover available for this media.")
+
         ms = await message.answer("⏳ Downloading Cover...")
-
-        cover_path = None
-
-        if replied.video and replied.video.video_cover:
-            cover_path = await client.download_media(replied.video.video_cover.file_id, file_name="thumb.jpg")
-        elif replied.photo:
-            await replied.reply(f"This is not a Video File")
-            return
-        elif replied.document and replied.document:
-            await replied.reply(f"This is not a Video File")
-            return
-        else:
-            await message.answer("⚠️ Unknow error ocuured at downloading or detecting the cover.")
-
-        if cover_path:
-            await ms.edit("📤 Uploading Cover...")
-            await message.answer_photo(cover_path, caption="🖼 Here is the Cover")
-            os.remove(cover_path)
-            await ms.delete()
-        else:
-            await ms.edit("⚠️ No cover available for this media.")
+        cover_path = await client.download_media(replied.video.video_cover.file_id, file_name="thumb.jpg")
+        await ms.edit("📤 Uploading Cover...")
+        await message.answer_photo(cover_path, caption="🖼 Here is the Cover")
+        os.remove(cover_path)
+        await ms.delete()
     except Exception as e:
         await message.answer(f"⚠️ Error: {e}")
 
