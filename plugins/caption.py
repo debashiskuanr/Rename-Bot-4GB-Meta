@@ -11,7 +11,7 @@ from helper.database import *
 async def add_caption(client, message):
     if len(message.command) == 1:
        return await message.answer("<b><u>Give Me A Caption To Set</u></b>\n\n<b>Example :</b> <code>/set_caption 📕 Name ➠ : {filename} \n\n🔗 Size ➠ : {filesize} \n\n⏰ Duration ➠ : {duration}</code>")
-    caption = message.text.split(" ", 1)[1]
+    caption = message.text.split(None, 1)[1]
     addcaption(int(message.chat.id), caption)
     await message.answer("Your Caption Successfully Added ✅")
 
