@@ -7,10 +7,10 @@ from pyrogram import Client, StopPropagation, filters
 
 from helper.ask import cancel_ask
 from helper.database import addcaption, delcaption, delthumb, find_one, insert, setmeta, setmetacode, setname, setpicture
-from helper.menus import STYLE, ask, esc, keyboard, show, waiting
+from helper.menus import STYLE, ask, esc, keyboard, show, waiting, with_format
 from helper.pictures import (WM_COLORS, WM_MAX_LENGTH, WM_MAX_LINES, WM_PLACES, WM_SIZES, WM_STRENGTHS,
                              picture_settings, sample_picture, undrawable)
-from helper.smart_name import (CAPTION_FIELDS, DOT_FORMAT, NAME_FORMAT, clean_tag, example_name, format_error,
+from helper.smart_name import (CAPTION_FIELDS, DOT_FORMAT, NAME_FORMAT, clean_tag, cut_html, example_name, format_error,
                                new_caption, short_name)
 from script import script
 
@@ -109,7 +109,7 @@ def filename_page(user_id):
 def caption_page(user_id):
     caption = _user(user_id).get("caption")
     text = "<b>💬 Caption</b>\n\n" + (
-        f"<code>{esc(caption, 1100)}</code>\n\n<b>Example:</b>\n{esc(new_caption(caption, CAPTION_FIELDS), 1100)}" if caption
+        f"{cut_html(caption, 1100)}\n\n<b>Example:</b>\n{new_caption(caption, CAPTION_FIELDS)}" if caption
         else "Not set: I use the file name.")
     return text, keyboard(
         [("✏️ Change", "caption_set"), ("🗑 Delete", "caption_delete")] if caption else [("✏️ Set caption", "caption_set")],
@@ -306,7 +306,7 @@ async def ask_caption(bot, query):
     await query.answer()
 
     async def save(bot, message):
-        addcaption(message.from_user.id, message.text)
+        addcaption(message.from_user.id, with_format(message.text))
         text, buttons = caption_page(message.from_user.id)
         return "✅ Saved\n\n" + text, buttons
 

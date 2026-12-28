@@ -1,7 +1,10 @@
 # plugins\caption.py
+import re
+
 from pyrogram import Client, filters 
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from helper.database import *
+from helper.menus import STYLE, esc, with_format
 
 
 
@@ -11,7 +14,7 @@ from helper.database import *
 async def add_caption(client, message):
     if len(message.command) == 1:
        return await message.answer("<b><u>Give Me A Caption To Set</u></b>\n\n<b>Example :</b> <code>/set_caption 📕 Name ➠ : {filename} \n\n🔗 Size ➠ : {filesize} \n\n⏰ Duration ➠ : {duration}</code>")
-    caption = message.text.split(None, 1)[1]
+    caption = re.sub(r"^((?:<[^<>]*>)*)/[\w@]+\s*", r"\1", with_format(message.text)).strip()  # without the command
     addcaption(int(message.chat.id), caption)
     await message.answer("Your Caption Successfully Added ✅")
 
@@ -32,7 +35,8 @@ async def delete_caption(client, message):
 async def see_caption(client, message): 
     caption = find(int(message.chat.id))[1]
     if caption:
-       await message.answer(f"<b><u>Your Caption:</b></u>\n\n<code>{caption}</code>")
+       caption = caption.replace("&", "&amp;")  # the library decodes it twice
+       await message.answer(f"<b><u>Your Caption:</u></b>\n\n<code>{esc(caption, 4000)}</code>", **STYLE)
     else:
        await message.answer("You Don't Have Any Custom Caption ❌")
           

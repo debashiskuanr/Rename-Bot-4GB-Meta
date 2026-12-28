@@ -14,10 +14,10 @@ from config import ADMINS
 from helper import auto_worker
 from helper import queue_db as qdb
 from helper.database import find_one
-from helper.menus import STYLE, ask, esc, keyboard, show
+from helper.menus import STYLE, ask, esc, keyboard, show, with_format
 from helper.name_cleaner import render_name
 from helper.progress import humanbytes
-from helper.smart_name import DOT_FORMAT, NAME_FORMAT, add_tag, clean_tag, example_name, format_error
+from helper.smart_name import DOT_FORMAT, NAME_FORMAT, add_tag, clean_tag, cut_html, example_name, format_error
 from script import script
 
 ADMIN_ONLY = filters.private & filters.user(ADMINS)
@@ -111,7 +111,7 @@ async def names_page(p):
         example = add_tag(render_name(p["rename_template"], SAMPLE_NAME) if mode == "clean" else SAMPLE_NAME, tag)
         what = f"<b>Format:</b> {esc(p['rename_template'], 300)}" if mode == "clean" else "Only the tag is added."
     mine = " (from your Settings)"
-    caption = "\n" + esc(p["caption_template"]) if p["caption_template"] else ("yours" if owner.get("caption") else "the file name") + mine
+    caption = "\n" + cut_html(p["caption_template"], 500) if p["caption_template"] else ("yours" if owner.get("caption") else "the file name") + mine
     metadata = esc(p["metadata_text"], 100) if p["metadata_text"] else "only wiped" if p["metadata_text"] == "" else "your text" + mine
     text = (
         f"<b>📝 Names & caption</b> · #{pid}\n\n<b>Example:</b>\n<code>{esc(example)}</code>\n\n{what}\n"
@@ -333,7 +333,7 @@ async def _typed(p, key, message):
             raise ValueError("Send a tag of 1 to 40 characters, without < > \" / \\ | ? *")
         return {"name_tag": clean_tag(text)}
     if key == "caption":
-        return {"caption_template": message.text[:1024]}
+        return {"caption_template": with_format(message.text)}
     if key == "metadata":
         return {"metadata_text": text}
     if key in ("min", "max"):

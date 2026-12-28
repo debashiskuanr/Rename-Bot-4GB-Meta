@@ -529,31 +529,78 @@ def example_name(template, tag):
     return add_tag(new_name(template, known, ".mkv"), tag)
 
 
+_TAG = re.compile(r"</?[A-Za-z][^<>]*>")
+
+
+def _half_tags(text):
+    """The tags of bold text and so on that starts or ends in this text, but is not all in it."""
+    tags, before = "".join(_TAG.findall(text)), None
+    while tags != before:
+        before, tags = tags, re.sub(r"<([\w-]+)[^<>]*></\1>", "", tags)
+    return tags
+
+
+def cut_html(text, room):
+    """The first letters of a text with HTML tags. The tags all stay and don't count, and "&#95;" is one letter."""
+    short = ""
+    for i, bit in enumerate(re.split(rf"({_TAG.pattern}|&#?\w+;)", text)):
+        if i % 2 and bit[0] == "<":
+            short += bit
+        elif room > 0:
+            short += bit if i % 2 else bit[:room]
+            room -= 1 if i % 2 else len(bit)
+    return short
+
+
 def new_caption(template, values):
     """The user's caption. A part in [ ] is left out, with its text, when a word in it is not known: "[🎬 Season {season}]".
     [[ ]] does the same and shows real brackets: "[[{quality}]]" -> "[1080p]".
     [ ] without such a word is normal text, and so is a link: [text](address).
-    ( ) works as in file names: "({year})" is left out when nothing in it is known."""
+    ( ) works as in file names: "({year})" is left out when nothing in it is known.
+    Bold, links and so on are HTML tags, see with_format(). They stay when they go on after a part that is left out."""
+    def gone(text):
+        return "\2" + _half_tags(text)
+
     def bracket(m):
         words = [w for w in _VARIABLE.findall(m[1]) if w in values]
-        if all(values[w] for w in words):
-            return m[0]
-        known = _VARIABLE.sub(lambda v: v[0] if values.get(v[1], "?") else "", m[1])
-        return f"({' '.join(known.split())})" if any(values[w] for w in words) else "\2"
+        if not words or any(values[w] for w in words):
+            return _VARIABLE.sub(lambda v: v[0] if values.get(v[1], "?") else "\2", m[0])
+        return gone(m[1])
 
     def part(m, real=False):
         words = [w for w in _VARIABLE.findall(m[1]) if w in values]
         if not all(values[w] for w in words):
-            return "\2"
+            return gone(m[1])
         return f"\0{m[1]}\1" if real or not words else m[1]  # \0 and \1: brackets to show, put back below
 
+    def gap(m):
+        """One space for what was left out, or none at the start or end of a line or ( ). It is never in bold text."""
+        tags, line = _half_tags(m[0]), m.string
+        end = re.match("(?:</[^<>]*>)*", tags)[0]
+        edge = not m.start() or m.end() == len(line) or line[m.start() - 1] in "\0(" or line[m.end()] in "\1)"
+        return end + ("" if edge else " ") + tags[len(end):]
+
+    empty = f"(?:{_TAG.pattern}|[ \2])*\2(?:{_TAG.pattern}|[ \2])*"
     text, before = re.sub(r"\[\[([^\[\]]*)\]\](?!\()", lambda m: part(m, real=True),
                           re.sub(r"(?<!\])\(([^()\[\]\n]*)\)", bracket, template)), None
     while text != before:  # from the inside out: "[Season {season}[ Episode {episode}]]"
-        before, text = text, re.sub(r"\[([^\[\]]*)\](?!\()", part, re.sub("(?<!\\])\\( *\2[ \2]*\\)", "\2", text))
-    lines = [re.sub("(?<=\0) | (?=\1)", "", re.sub(" *\2[ \2]*", " ", line)).strip() if "\2" in line else line for line in text.split("\n")
-             if "\2" not in line or line.strip(" \2")]
-    text = "\n".join(lines).replace("\0", "[").replace("\1", "]")
-    if "\2" in before:  # something was left out: no double gaps
-        text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    return _VARIABLE.sub(lambda m: literal(values[m[1]]) if m[1] in values else m[0], text)[:1024]  # Telegram's limit
+        before, text = text, re.sub(r"\[([^\[\]]*)\](?!\()", part, re.sub(rf"(?<!\])\(({empty})\)", lambda m: gone(m[1]), text))
+    left_out = "\2" in text
+    if left_out:
+        lines, tags = [], ""
+        for line in text.split("\n"):
+            if "\2" in line:
+                line = re.sub(empty, gap, line).strip()
+                if not _TAG.sub("", line):  # nothing to see is left of this line
+                    tags += line
+                    continue
+            lines.append(tags + line if line else "")
+            tags = "" if line else tags
+        text = "\n".join(lines) + tags
+    # the library drops a space at the start or end of bold text: "<b>Dark </b>1080p" -> "Dark1080p"
+    text = re.sub(r"(?<!\s)(\s+)((?:</[^<>]*>)+)", r"\2\1", text)
+    text = re.sub(r"((?:<[^/<>][^<>]*>)+)(\s+)", r"\2\1", text)
+    if left_out:
+        text = re.sub(r"\n{3,}", "\n\n", text).strip()  # no double gaps
+    text = text.replace("\0", "[").replace("\1", "]")
+    return cut_html(_VARIABLE.sub(lambda m: literal(values[m[1]]) if m[1] in values else m[0], text), 1024)  # Telegram's limit

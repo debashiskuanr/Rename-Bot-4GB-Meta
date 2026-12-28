@@ -1,13 +1,16 @@
 # helper/menus.py
 """Button menus. A page is a (text, keyboard) pair in HTML, shown in place of the page before it."""
 import html
+import re
 
-from pyrogram.enums import ParseMode
+from pyrogram.enums import MessageEntityType, ParseMode
 from pyrogram.errors import MessageNotModified
 from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, LinkPreviewOptions
+from pyrogram.types.messages_and_media.message import Str
 
 from config import ADMINS
 from helper.database import end_plan
+from helper.name_cleaner import literal
 
 STYLE = {"parse_mode": ParseMode.HTML, "link_preview_options": LinkPreviewOptions(is_disabled=True)}
 
@@ -22,6 +25,16 @@ def esc(text, limit=500):
     """Text from a user, made safe and short enough for a page."""
     text = str(text if text is not None else "")
     return html.escape(text if len(text) <= limit else text[:limit] + "…")
+
+
+def with_format(text):
+    """The text of a message with its bold, links and so on as HTML tags. What the user typed stays as it is."""
+    hidden = str.maketrans("<>&\"'", "\ue000\ue001\ue002\ue003\ue004")  # or the library would write "&lt;" for "<"
+    kept = [e for e in text.entities or [] if e.type != MessageEntityType.CUSTOM_EMOJI]  # bots may not send those
+    text = Str(text.translate(hidden)).init(kept).html
+    signs = {ord(sign): f"&#{ord(sign)};" for sign in "()]"}  # in an address "__" is not italic, "( )" not a part to leave out
+    text = re.sub(r'(?<=href=")[^"]*', lambda m: literal(m[0].replace("&", "&amp;")).translate(signs), text)
+    return text.translate({new: old for old, new in hidden.items()})
 
 
 def keyboard(*rows):

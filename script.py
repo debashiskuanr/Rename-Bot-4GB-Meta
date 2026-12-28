@@ -19,6 +19,7 @@ Send me the caption for your files. These words are filled in for each file:
 
 <b>Put a part in [ ] to leave it out, text included, when I don't know its words. For a movie, [Season {season}] is not shown.</b>
 The [ ] are not shown either. For real ones type [[{quality}]]. Empty ( ) are left out too.
+<b>Bold</b>, <i>italic</i> and links stay as you send them.
 
 For Example :-
 
