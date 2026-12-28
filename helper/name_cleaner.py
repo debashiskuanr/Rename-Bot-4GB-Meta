@@ -9,10 +9,11 @@ JUNK_WORDS = r"join|telegram|tg|channel|uploaded|upload|powered|presents|www|htt
 _TLDS = r"com|in|net|org|me|xyz|io|cc|to|co|link|site|online|club|vip|info|biz|live|pro|fun|top|lol|art|ws"
 _STOP = r"[^\s\]\)\}]+"
 _URL = re.compile(
-    r"(?:https?://" + _STOP + r"|www\." + _STOP + r"|t\.me/" + _STOP +
+    r"(?:https?://" + _STOP + r"|www\.(?!s\d)" + _STOP + r"|t\.me/" + _STOP +
     # A bare link stands alone ("site.org"); inside a dotted name only "site.com" is one, not "HEVC.Org.Hindi"
     r"|(?<![\w.-])(?:[a-z0-9-]+\.){1,2}(?:" + _TLDS + r")(?![\w.])|(?<![^\W_])[a-z0-9-]{4,}\.(?:com|net|xyz)\b)", re.I)
-_MENTION = re.compile(r"@\w+")
+_MENTION = re.compile(r"(?:\b(?:tg|telegram|join)\b[\s:-]*)?@\w+", re.I)
+_SITE = re.compile(r"\bwww\.[a-z0-9-]+\.(?:co\.in|[a-z]{2,6})(?=\.)", re.I)
 _JUNK_BRACKET = re.compile(r"[\[\(\{][^\]\)\}]*(?:\b(?:" + JUNK_WORDS + r")\b|@)[^\]\)\}]*[\]\)\}]", re.I)
 _EMPTY_BRACKET = re.compile(r"[\[\(\{]\s*[-_.\s]*[\]\)\}]")
 # Keep dots that are part of audio/codec names ("5.1", "7.1", "H.264"); every other dot is a separator.
@@ -59,7 +60,10 @@ def has_ad(text):
 def clean_name(file_name):
     """'[Join @XYZ] The.Movie.2024.1080p.WEB-DL.www.site.com.mkv' -> ('The Movie 2024 1080p WEB-DL', '.mkv')."""
     base, ext = split_ext(file_name)
-    text = _GROUP_URL.sub(" ", base)
+    text = base
+    if " " not in text:  # "@Other_Leo_2023", "www.site.com.Leo.2023": without spaces the @name or the link would never end
+        text = _SITE.sub(r"\g<0> ", text.replace("_", " "))
+    text = _GROUP_URL.sub(" ", text)
     text = _URL.sub(" ", text)
     text = _JUNK_BRACKET.sub(" ", text)
     text = _MENTION.sub(" ", text)

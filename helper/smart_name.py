@@ -250,7 +250,7 @@ def _from_caption(caption, name):
             continue
         if _NO_NAME.match(line):
             continue
-        line, named = _LABEL.subn("", re.sub(r"^[^\w\[({]+", "", line))
+        line, named = _LABEL.subn("", re.sub(r"^[^\w\[({@]+", "", line))
         line = re.split(r"(?<=[. ](?:mkv|mp4|avi))\b", line, flags=re.I)[0]  # words after the file name don't belong to it
         line = re.sub(r"[. ](mkv|mp4|avi)$", r".\1", line, flags=re.I)
         details = _read(clean_name(line)[0]) if re.search(r"[^\W\d_]{2}", line) else None
