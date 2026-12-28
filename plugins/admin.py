@@ -33,14 +33,14 @@ async def admin_panel(bot, query):
 
 @Client.on_message(filters.private & filters.user(ADMINS) & filters.command(["warn"]))
 async def warn(c, m):
-    if len(m.command) >= 3:
-        try:
-            user_id = m.text.split(' ', 2)[1]
-            reason = m.text.split(' ', 2)[2]
-            await m.reply_text("User Notfied Sucessfully 😁")
-            await c.send_message(chat_id=int(user_id), text=reason)
-        except:
-            await m.reply_text("User Not Notfied Sucessfully 😔")
+    parts = m.text.split(None, 2)
+    if len(parts) < 3 or not parts[1].isdigit():
+        return await m.reply_text("⚠️ Please give a user ID and a text.\nExample: `/warn 123456789 Please stop`")
+    try:
+        await c.send_message(chat_id=int(parts[1]), text=parts[2])
+    except Exception as e:
+        return await m.reply_text(f"❌ Not sent: {e}")
+    await m.reply_text("✅ User notified.")
             
             
 
