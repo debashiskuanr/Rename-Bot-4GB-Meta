@@ -58,13 +58,16 @@ _RULES = [
     ("episode", None, r"e \d{1,3}(?: ?(?:-|to|~) ?| t )(?:ep?)? ?\d{1,3}"),  # "E 01 To 07", but not "Jung E 2023"
     ("year", None, r"(?:19[2-9]|20[0-4])\d"),
     ("video", "DS4K", "ds4k"), ("quality", None, r"\d{3,4}p"), ("uhd", "2160p", "4k(?: ?uhd)?|uhd"),
-    ("source", "WEB-DL", r"(?:true )?web ?-? ?dl(?: ?rip)?"), ("source", "WEBRip", "web ?-? ?rip"), ("source", "WEB", "web"),
-    ("source", "PreDVD", "(?:hq )?pre ?-?dvd ?(?:rip)?"), ("source", "HDRip", "(?:hq )?hd ?-?rip"),
+    ("source", "WEB-DL", r"(?:true )?web ?-? ?dl(?: ?rip)?"), ("source", "WEBRip", "web ?-? ?rip|webhd ?rip"), ("source", "WEB", "web(?:hd)?"),
+    ("source", "PreDVD", "(?:hq )?p(?:re ?-?)?dvd(?: ?rip|ri?)?"), ("source", "HDRip", "(?:hq )?hd ?-?rip"),
     ("source", "BluRay REMUX", "(?:blu ?-?ray|bd) ?remux"), ("source", "BluRay", "blu ?-?ray"), ("source", "BDRip", "bd ?-?rip"),
-    ("source", "BRRip", "br ?-?rip"), ("source", "DVDRip", "dvd ?-?rip"), ("source", "DVDScr", "dvd ?-?scr"),
+    ("source", "BRRip", "br ?-?rip|brip"), ("source", "DVDRip", "dvd ?-?rip"), ("source", "DVDScr", "dvd ?-?scr"),
     ("source", "HDTV", "hd ?-?tv(?: ?rip)?"), ("source", "TVRip", "tv ?-?rip"), ("source", "S-Print", "(?:hq )?s ?-?print"),
     ("source", "HDTC", "(?:hq )?hd ?-?tc(?: ?rip)?"), ("source", "HDTS", "(?:hq )?hd ?-?ts(?: ?rip)?"),
-    ("source", "HDCAM", "hd ?-?cam(?: ?rip)?|cam ?-?rip"),
+    ("source", "HDCAM", "hd ?-?cam(?: ?rip)?|cam ?-?rip"), ("source", "SDTVRip", "sd ?-?tv ?-?rip"),
+    ("source", "DTHRip", "dth ?-?rip"), ("source", "TSRip", "ts ?-?rip"), ("source", "TeleSync", "(?:hd ?)?tele ?sync"),
+    ("source", "TeleCine", "(?:hd ?)?tele ?cine"),
+    ("print", "CAM", "(?:hq ?)?cam"), ("print", "DVD", "dvd[59]?"), ("print", "BluRay", "bd"),  # words too: see is_print()
     ("video", "10bit", "10 ?-?bits?"), ("video", "HDR10+", r"hdr ?10 ?(?:\+|plus)"), ("video", "HDR", "hdr(?: ?10)?"),
     ("video", "DV", "dv|do ?vi|dolby vision"), ("video", "IMAX", "imax"), ("video", "60fps", "60 ?fps"),
     ("codec", None, r"[hx]\.? ?26[45]"), ("codec", "HEVC", "hevc"), ("codec", "H.264", "avc"), ("codec", "AV1", "av1"),
@@ -89,7 +92,8 @@ _RULES = [
 ]
 _SCAN = re.compile("|".join(rf"(?P<r{i}>(?<![^\W_])(?:{p})(?![^\W_]))" for i, (_, _, p) in enumerate(_RULES)), re.I)
 # These can be a part of a title ("Hindi Medium", "Uncut Gems"); the others end it
-_WEAK = {"languages", "short", "edition", "pack", "dub", "audio_type", "platform", "junk", "movie", "subs", "channels"}
+_WEAK = {"languages", "short", "edition", "pack", "dub", "audio_type", "platform", "junk", "movie", "subs", "channels",
+         "print"}
 _AUDIO = {"ddp": "DDP", "ddpa": "DDP", "dd+": "DDP", "eac3": "DDP", "dd": "DD", "ac3": "DD", "aac": "AAC", "heaac": "AAC",
           "dts": "DTS", "dtshd": "DTS-HD", "dtsma": "DTS-HD MA", "dtshdma": "DTS-HD MA", "truehd": "TrueHD", "flac": "FLAC",
           "opus": "Opus"}
@@ -160,6 +164,13 @@ def _read(text):
 
     def gap(n):  # the words between two marks
         return text[marks[n - 1][0].end() if n else 0:marks[n][0].start() if n < len(marks) else len(text)].strip(" -:&'")
+
+    def is_print(n):  # "2023 1080p CAM x264", but not "Nanny Cam 2014" and "S01E05 Cam Girl"
+        if gap(n) or all(what in _WEAK for _, what, _ in marks[:n]):
+            return False
+        return marks[n - 1][1] not in ("se", "episode", "season", "junk") or (n + 1 < len(marks) and not gap(n + 1))
+
+    marks = [mark for n, mark in enumerate(marks) if mark[1] != "print" or is_print(n)]
 
     def in_title(n):  # a year that belongs to the title: "1917 2019", "Scam 1992 The Harshad Mehta Story S01E01"
         if n + 1 < len(marks) and marks[n + 1][1] == "year" and not gap(n + 1):
@@ -273,7 +284,7 @@ def _from_caption(caption, name):
                 number = re.match(r"\d+", labelled[2].strip())[0]
                 more["season" if what[0] == "s" else "episode"] = number if what[0] == "s" else [number]
             elif what[0] in "qyr":
-                more.update({k: value[k] for k in ("quality", "source", "year") if value.get(k)})
+                more.update({k: value[k] for k in ("quality", "source", "print", "year") if value.get(k)})
             continue
         if _NO_NAME.match(line):
             continue
@@ -325,6 +336,7 @@ def read_details(file_name, caption="", info=None, heard=None):
         d[key] = first(key) or ""
     if line.get("episode_title") and _squash(line["episode_title"]).startswith(_squash(d["episode_title"])):
         d["episode_title"] = line["episode_title"]  # the name was cut off there
+    d["source"] = d["source"] or first("print") or ""  # "Cam HDTS" is HDTS
     if d["source"] == "WEB" and str(line.get("source", "")).startswith("WEB"):
         d["source"] = line["source"]
     d["video"] = " ".join(longest("video"))
@@ -473,6 +485,8 @@ def _parts(base):
         what = {"uhd": "quality", "channels": "audio"}.get(what, what)
         if what == "short" and value in found["languages"]:
             what = "languages"
+        if what == "print" and value == found.get("print") and not found.get("source"):
+            what = "source"
         if what in _MUST and (what in seen or what in ("season", "episode") and "se" in seen) or what not in _MUST + _EXTRAS:
             what = "words"
         seen.add(what)
