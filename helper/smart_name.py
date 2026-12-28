@@ -124,9 +124,12 @@ def _squash(text):
     return re.sub(r"[\W_]+", "", text.lower())
 
 
+_LINES = "(?:360|480|540|576|720|1080|1440|2160)"
+
+
 def _add_p(text):
     """"Dark 2019 720" -> "Dark 2019 720p", but not "Gintama 360": a detail has to stand before the number."""
-    m = re.search(r"(?<!episode)(?<!ep)(?<!\be) (360|480|540|576|720|1080|1440|2160)( p)?(?![^\W_])", text, re.I)
+    m = re.search(r"(?<!episode)(?<!ep)(?<!\be) (" + _LINES + r")( p)?(?![^\W_])", text, re.I)
     if not m or re.search(r"\d{3,4}p\b", text, re.I):
         return text
     kind = lambda mark: _RULES[int(mark.lastgroup[1:])][0]
@@ -144,6 +147,11 @@ def _read(text):
     text = re.sub(r"\b(s\d\de\d\d|(?:19|20)\d\d)(?=\d{3,4}p\b)", r"\1 ", text, flags=re.I)  # "2015720p"
     # "2018Tamil", "2020S01E02", but not "The 1970s", "1920x1080", "2010bit" and "2000MB"
     text = re.sub(r"(?<![^\W_])((?:19[2-9]|20[0-4])\d)(?=[^\W\d_])(?!(?:p|s|bit|[kmg]b(?:ps)?|x(?!26\d)\d+)(?![^\W_]))", r"\1 ", text, flags=re.I)
+    text = re.sub(rf"^(?:0\d{{3}} )?(hevc|hq)({_LINES}p) (.+)", r"\3 \1 \2", text, flags=re.I)  # "0757 hevc720p Jailer"
+    # "BluRay720p", "720pHD", "1080px265", but not codes like "TUA720pE04"
+    word = r"(?:[^\W\d_]*(?![^\W_])|[xh]26\d|hevc|av1)"
+    text = re.sub(rf"([^\W\d_]{{2}})({_LINES}p)(?={word})(?!.*\b{_LINES}p\b)", r"\1 \2", text, flags=re.I)
+    text = re.sub(rf"(?<![^\W_])({_LINES}p)(?=[^\W\d_])(?!p\b)(?={word})(hevc(?=10bit))?", r"\1 \2 ", text, flags=re.I)
     text = _add_p(text)
     text = re.sub(r"^(?:tg|telegram)\s+(?=\S+ \S)", "", _TAGS.sub("", text), flags=re.I)
     text = re.sub(r"^0\d{3} (\d{3,4}p) (.+)", r"\2 \1", text)  # "0901 480p Mumbaikar": the date in front
