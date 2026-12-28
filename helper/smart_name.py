@@ -51,7 +51,7 @@ _MANY = r"(?: ?(?:-|to|~) ?\d{1,4}| \d{2,3}(?= (?:\d{3,4}p|web|hdrip|bluray|hevc
 _RULES = [
     ("size", "", r"\d+(?:\.\d+)? ?[mg]b"), ("size", "", r"\d+ ?kbps"),
     ("se", None, r"s(?:eason)? ?\d{1,2} ?-? ?(?:episodes?|ep|e) ?\d{1,4}" + _LAST + _MANY),
-    ("se", None, r"\d{1,2}x\d{2,3}"),
+    ("se", None, r"\d{1,2}x(?!26[45])\d{2,3}"),
     ("se", None, r"s\d{1,2} ?-? ?(?!360|480|540|576|720)\d{2,3}" + _MANY),
     ("season", None, r"s(?:eason)? ?\d{1,2}(?: ?(?:-|to) ?(?:s|season)? ?\d{1,2})?"),
     ("episode", None, r"(?:(?:episodes?|epi?) ?|e)\d{1,4}" + _LAST + _MANY),
@@ -156,6 +156,7 @@ def _read(text):
     word = r"(?:[^\W\d_]*(?![^\W_])|[xh]26\d|hevc|av1)"
     text = re.sub(rf"([^\W\d_]{{2}})({_LINES}p)(?={word})(?!.*\b{_LINES}p\b)", r"\1 \2", text, flags=re.I)
     text = re.sub(rf"(?<![^\W_])({_LINES}p)(?=[^\W\d_])(?!p\b)(?={word})(hevc(?=10bit))?", r"\1 \2 ", text, flags=re.I)
+    text = re.sub(r"(?<=\d)(?=x26[45](?!\d))", " ", text, flags=re.I)  # "DD 5 1x265"
     text = _add_p(text)
     text = re.sub(r"^(?:tg|telegram)\s+(?=\S+ \S)", "", _TAGS.sub("", text), flags=re.I)
     text = re.sub(r"^0\d{3} (\d{3,4}p) (.+)", r"\2 \1", text)  # "0901 480p Mumbaikar": the date in front
