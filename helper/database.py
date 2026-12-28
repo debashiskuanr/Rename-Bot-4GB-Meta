@@ -12,8 +12,8 @@ dbcol = db["user"]
 
 # Total User
 def total_user():
-    user = dbcol.count_documents({})
-    return user
+    """Without channels (numbers below 0) and the bot's own entry, which holds the totals."""
+    return dbcol.count_documents({"_id": {"$gt": 0, "$ne": int(BOT_TOKEN.split(":")[0])}})
 
 
 # Insert Bot Data
@@ -26,16 +26,14 @@ def botdata(chat_id):
         pass
 
 
-# Total Renamed Files
-def total_rename(chat_id, renamed_file):
-    now = int(renamed_file) + 1
-    dbcol.update_one({"_id": chat_id}, {"$set": {"total_rename": str(now)}})
-
-
-# Total Renamed File Size
-def total_size(chat_id, total_size, now_file_size):
-    now = int(total_size) + now_file_size
-    dbcol.update_one({"_id": chat_id}, {"$set": {"total_size": str(now)}})
+# Total Renamed Files And Their Size
+def count_rename(size):
+    """Call this when a renamed file has been uploaded."""
+    bot_id = int(BOT_TOKEN.split(":")[0])
+    botdata(bot_id)
+    data = find_one(bot_id)
+    dbcol.update_one({"_id": bot_id}, {"$set": {"total_rename": str(int(data["total_rename"]) + 1),
+                                                "total_size": str(int(data["total_size"]) + size)}})
 
 
 # Insert User Data

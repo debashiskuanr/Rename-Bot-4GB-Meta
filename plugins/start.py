@@ -5,15 +5,12 @@ from pyrogram.errors.exceptions.bad_request_400 import UserNotParticipant
 from pyrogram import Client, filters, enums
 from pyrogram.types import (InlineKeyboardButton, InlineKeyboardMarkup)
 from helper.progress import humanbytes
-from helper.database import botdata, find_one, total_user
-from helper.database import insert, find_one, new_day, addpredata, total_rename, total_size
+from helper.database import find_one, total_user
+from helper.database import insert, find_one, new_day, addpredata
 from pyrogram.file_id import FileId
 from helper.menus import check_plan, home_rows
 from helper.name_cleaner import literal
 from config import *
-
-token = BOT_TOKEN
-botid = token.split(':')[0]
 
 
 @Client.on_message(filters.private & filters.command(["start"]))
@@ -99,12 +96,6 @@ async def process_user_upload(client, message):
                  f"<b>User Plan :</b> {user}")
             )
             return
-
-    botdata(int(botid))
-    bot_data = find_one(int(botid))
-
-    prrename = bot_data['total_rename']
-    prsize = bot_data['total_size']
 
     await check_plan(client, user_id)
     user_deta = find_one(user_id)
@@ -227,9 +218,6 @@ __What Do You Want Me To Do With This File ?__
                     )
                 )
 
-                total_rename(int(botid), prrename)
-                total_size(int(botid), prsize, file.file_size)
-
             else:
                 await message.reply_text(
                     """
@@ -250,9 +238,6 @@ Upgrade Your Plan To Rename Files Larger Than 2GB.
         else:
             filesize = humanize.naturalsize(file.file_size)
             fileid = file.file_id
-
-            total_rename(int(botid), prrename)
-            total_size(int(botid), prsize, file.file_size)
 
             await message.reply_text(
                 f"""

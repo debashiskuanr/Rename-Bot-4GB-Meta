@@ -24,7 +24,7 @@ from pyrogram.errors import BadRequest, FloodWait, Forbidden, NotAcceptable
 from pyrogram.types import InputMediaAudio, InputMediaDocument, InputMediaVideo
 
 from helper import queue_db as qdb
-from helper.database import find_one
+from helper.database import count_rename, find_one
 from helper.ffmpeg import ai_rename_file
 from helper.media_tools import clean_metadata, has_av, probe
 from helper.menus import STYLE, esc, keyboard
@@ -627,6 +627,7 @@ async def _process(job, workdir):
         _check_cancel()
         raise RuntimeError("Upload failed")
     await qdb.finish(job["_id"], sent.id, new_filename, warning)
+    count_rename(size)
     log.info("Job #%s done -> %s", job["jid"], new_filename)
     if warning:
         await tell(pipe["owner_id"], f"⚠️ <b>Renamed, but its old metadata could not be removed</b> · Auto Rename #{pipe['pid']}\n\n"

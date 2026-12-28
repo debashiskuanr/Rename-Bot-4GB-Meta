@@ -71,6 +71,7 @@ def _rename_job(handler):
                 await handler(bot, update, file, new_filename, workdir)
             if job.cancelled:
                 raise StopTransmission
+            count_rename(file.file_size)
             await ms.delete()
         except Exception as e:
             used_limit(user_id, max(0, find_one(user_id)["used_limit"] - file.file_size))
