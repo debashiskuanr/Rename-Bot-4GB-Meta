@@ -105,18 +105,79 @@ _CHANNELS = {"2ch": "2.0", "6ch": "5.1", "8ch": "7.1", 1: "1.0", 2: "2.0", 6: "5
 
 # Caption lines that are no name
 _NO_NAME = re.compile(r"^\W*(?:file\s*)?(?:size\W*\d|type\W|media\W|join\b|duration\b)", re.I)
+# Uploader tags found in front of 5 or more different titles that are also there without them
+_MORE_TAGS = (
+    "nrdramaa|mallu movies|mobile mm|new movies (?:1st)?ontg|new movie 07|newrelease|newreleasedmovies2000|cinematic world|"
+    "runningmovies(?:hd)?|cinema beacon|cinemaa? company|cinema villa|cenima villa|cinema library|filmy hub4u|m hj|"
+    "\\w+ linkz+`?|linkzz mbbs|links|(?:bm|cb|fc|kdash|swm) links|m2links|cb netflix|fαιвεяsgαтє|αнмα∂ ?[ƒf]αιв[єε]я[ѕs]|"
+    "Ꮶᗞᗩᔑᕼ ᕼᗴᐯᑕ|ᎡtᏴt|BᏔF|filmeh کانال فیلمه|tm l(?:mo|cm|hm)|moviesworld(?:738|bkp)|gmovies hub|movies inc|"
+    "omkv movies|the 4x team|sy ms|filmy4wap xyz|streamershub|dmovies|bollywe{1,2}bholly|tentkotta|movies4u(?: bid| vip)?|"
+    "clipmate movie|clipmatezone|shivaay cineverse|ucmovie|spaciousbackup|llmovie|f&t|bt movies hd filmsclub04|zzmovie100|"
+    "otthd(?:flix)?|cinehut|netflix villa(?: original)?|maporiginals|movies 1782|rowdystudios|copy of|sky movies hx?d|"
+    "adult moviex|streaming moviess|hevc moviesz|moviestudioabhi|ck moviez|ckmovies|movie fanatics|alpacinodump|fiosionleech|"
+    "mallu rockers|a2movies|filmone movies|dubbedmovies|nexleech|southtamilall1?|tif [hb]w|top movies29|trolldcompany|filmdue|"
+    "uteam|hindi movie|hindi fhd movies|berlinks45|mfmix(?:hindi|south)|a2zmovieclub|king tv ofcc|rkdzone|limited edition bio|"
+    "eliteflix official|smm official|emp official|psmofficial|thriller point13|mashobuc|dvdworld|dvdwopw|moviesweb movies2|"
+    "brotherwood|word movis|film korean|korean drama hindi|koreanmoviecafe|tgxmovies|dff update|soumenbot|teamcineplex|"
+    "vikktech|sports xyz|letsdlu|mlsbd shop|mlwbd com|ottplex|ottpedia|hdhuk|allinonemoviesforall|supplygang30|hindioldmovies|"
+    "crimz movies|cyber prime|dailymoviezhunt|movies platform|cts4u|qualitymovies|kgrockers|paravamedia|hdcinema 1|"
+    "bollywood movie f|akatsuki media|binodanpriyo(?:movies)?|professorjay2|tamildisk space|desiflix1|cinedoze com|"
+    "rshoworiginal|filmzz zzone|hdfilmsarea|jkripz|mcs4u|filemterbaru123|telugu moviez|uhdprime|moviehunt|movies hunt|"
+    "rdxmoviezone|filmycab pro|nanthakps|filmyindia1|r mvzz|mishri movies|tamilmoviez|moviezstorm|movies zone(?: 01)?|devhevc|"
+    "bob files1?|bullmovieess|(?:1telegram )?movi3shub|dm entertainment|movie blasters1|movie boy|xd originals|team hdt|"
+    "team sarkar|maptap team|mc media|(?:mc )?moviecentral|movie time guru|filmy4cab(?: xyz| com| in)?|"
+    "1337xhd (?:shop|vip)|troll movies|hotstar tamil|moviezxstreamz|madxmovies|movizilla|mv pd|movie king|media king|"
+    "filmtalkies1|and flix|seantaro|scifimovies4u|movies for you|cinemagramz|hollywoodforum|mcsouth|films?lokaya|animerg|"
+    "bmsmovies|moviespalace cfd|cinefixr|ifilms ?studios|sb old movie house|rmk old|kingleech|moviezclubb|ruraljat studio|"
+    "onlycinemaz|allmoviez|fullyfilmie|cinimaworld|t a d moviez|simplycinema|vpbackup|vpfill|a8ix live|cinemamovietime4u|"
+    "top imdb|imdbmedia|all pixo|theprimezone|c4 villa|moonknight media|horek rokom|moviezmedia|gallerymovies|"
+    "english movieschannel|streamz|cinemoviehub4u|primejunction|orgprime|pinoymoviess|movielovers2|lizzie uploads|nzbackup|"
+    "moviesmustii|moviecollectionz|kd ash|cinemaglitz|filmstore4u|(?:fp|mohlk) mg|titanrockers xyz|unknownmovieserieszone|"
+    "rr studioo|indianfilms|kr movies|malluzhub|tgn movie1|heavenrequest|filmyzilaxyz|filterminal|khatrimaza4u|"
+    "backupbyjaggi|gtbmovies|moviemadh|toxicmovie12|film sky|cineone|moviexclusive|cm1 mrk|tr moviez|movie cineplex|"
+    "spanishmovies|latestengmov|tgnvs|vellithira|moviesin|moviekeralam|pm mallu|movieemanhd|galaxy videos|mkv cine|"
+    "hollytamil|bollyarchives|paramount movie torrentfreak|hoichoihok|country fellows|dkboss4|filmy studioo|filmy men|"
+    "cloudmovies|moviez time|foreignmovielovers|cszmovies|movsercolx|tgfilmzone|"
+    "judas(?! (?:kiss|and))|r a r b g|(?:(?<=join )|(?<=on ))(?:akatsuki|moonknight)|"
+    "a?nim k dram|torrentcouch com|serial asia|koreanmovis|latest tvserials first on net|(?:streamershub )?ember|movies blackx|"
+    "moviezaddiction(?: vip)?|「 ?panther studio ?」?|deadtoonsindia|seriesclub|kdw|pkv|mwkott|raje movies|"
+    "world4ufree cloud|sl animebay|a8ix pw|ikka bakthans|hashhackers|trollmovies|bb movie|ddh|hezz movies|tvseries|"
+    "animetoon hindi|nodrakorid|dvdwolrd|blackharbour|watch(?=.* episode \\d+ on )|"
+    "subsplease|cbb|avd|4movierulz \\w+|moviesnowtamil|filmy4wap(?: (?:app|blog))?|dsg|cinema petty|a8ix(?: in)?|ott tamil|hdwebmovies|"
+    "telugudubbing movies|(?<=join us )bobfiles|clouddrive|lix movies com|world4ufree1|toonshub|beatrice raws|a2z moviez|"
+    "u indian movies|united movies|moviecity tg|filmycab com|maptap|rakushun|ffh|fmcallstuffs|"
+    "7hitmovies(?: (?:pics|beauty|rodeo|run|stream|dog|diy))?|t m(?! n t)|60fps|bhadu movies|alm s|s s movies|anime series z|none(?= [a-z0-9]+ [a-z0-9]+)|"
+    "(?<=www )(?:1tamilmv|1tamilblasters|htpmovies|tamilmv) \\w+|1tamilmv|1tamilblasters|htpmovies|•")
+# Short ones count only when they are written like this, and not when they are the title: "AVA 2020 720p"
+_SHORT_TAGS = (
+    "PFM|H[Ww]|MLM|IM(?! NOT)|CF|CV|C[Ww]|C[Kk]|OB|KMH|CG|MC|CP|FC|PM(?! Narendra)|MZM|KML|MSM|CB(?! Strike)|MF(?! Ghost)|CPR|DFBC|GC|FP|"
+    "CT|TF|CM|CL|TC|YM|FCA|MP|MMT|JM|AVA|RWD|M3(?! ?GAN)|M[Ww]K|MH|FB|AMH|DTMW|B[Ww]F|SDW|MPC|MCU|MEMA|NC|HN|MFB|MFA|TMV|DMX|"
+    "HCF|XROW|MT|MB|MW|AM(?! I )|MJ|ML|TM|DnO|NMT|[Nn]mt|bz|Title(?! Role)|"
+    r"Dubbed|H[Dd]|ALL(?= [A-Z0-9]\S*[a-z])")
+# Tags in front of the episode, with the title behind it: "TIF S04 E06 Prison Break 720p", but not "TWD S01E02 Guts"
+_EPISODE_TAGS = re.compile(
+    r"^(?:TIF|TH(?:L? HD)?|D&O|KR|CH|YDF|FSK|M[Ww]K|[Aa]1505|[Nn]illo|TMC|DD|ADL|CG|CPR|DFBC|ML|ALL|Film[Ss]erial|Korean|"
+    r"Abolfazl|Brewfiles) (?=(?:[Ss] ?\d+ ?)?[Ee][Pp]? ?\d+ (?!\d{3,4}p|(?i:web|hdrip|hdtv|bluray|hindi|end)\b)[^\W\d])")
 # Uploader tags that stand in front of titles, and release groups that can stand after the episode number
 _TAGS = re.compile(
-    r"^(?:(?:tg|telegram|join|www)\s+)*(?:(?:jesseverse|theprofffesorr|clipmatemovies|goblininhindi|dramaost|ottxstream|filimo85|"
-    r"rickychannel|rarefilms|unratedhd|animeindexofficial|theanimeindex|themoviesboss|mcarchives|dvdwoall|dvdwo|filmserial\w*|"
-    r"movieworld\w+|desimovies|moviezday|niloofarss902|moviezzclub|dramatichub|moviesclubxyz\d*|highway100bittu|hevchubx|"
+    r"^(?:(?:tg|telegram|channel|join(?:(?: and support)? us)?|www)\s+)*"
+    r"(?:(?:(?:new )?hindi dramaa|vip movies backup|akatsuki media|moonknight media|bull?movie{2,}(?:ss)?(?: join us on telegram)?|(?:m ?hj|m h j)(?: series)?|d glm|seouldl)\s*(?=\S)|hindi drama\s+|"
+    r"(?:jesseverse|theprofffesorr|clipmatemovies|goblininhindi|dramaost|ottxstream|filimo85|"
+    r"rickychannel|rarefilms|unratedhd|animeindexofficial|theanimeindex|themoviesboss|mcarchives|dvdwoall|dvdwo|filmserial\w*(?: korean)?|"
+    r"movieworld\w+|desimovies|moviezday|niloofarss\d*|kaizokumovies|animestreamers|apdbackup|alpacinodump|moviezzclub|dramatichub|moviesclubxyz\d*|highway100bittu|hevchubx|"
     r"mwklinks|desihdflix|mcparadiso|moviesflicker|cinemacompany\d*|tamilrockers|tbpindex|marathihdcinema|mkvcinemas|"
     r"toonworld4all|(?:x265 )?e4e|filmfeve|1xbet|cinevood|bollyflix|hdhub4u|vegamovies|tamilblasters|movie bazar|cinemaa boxoffice|"
-    r"tamil linkzz|mm linkz|i m d b|f khj|c v|dk drama|movies zone media|movies hub alpha|file movies uploaded|"
-    r"netflix villa original|movies4u vip|hbmoviesfun|bullmoviee|korean series|serial ?korean|fbm|wmr|cvm|cc|mm)(?:\s+|(?=[A-Z0-9])(?<=\w{8})))+", re.I)
+    r"tamil linkzz|mm linkz|i m d b|f khj|c v|dk drama|movies zone media|movies hub alpha(?: official)?|file movies uploaded|"
+    r"netflix villa original|movies4u vip|hbmoviesfun|bullmoviee|korean series|serial ?korean|wmr|cvm|"
+    r"(?:fbm|tgm|cc|mm|mc) (?:new(?! (?:york|year|gods|world|police|delhi|girl|bandits|life|order)\b)|(?-i:OLD|ALL HD|ALL)|series)|"
+    r"fbm tamil|fbm|cc|mm)(?:\s+|(?=[A-Z0-9])(?<=\w{8}))|"
+    # not before a year: "Vellithira 2003" is a film
+    rf"(?:(?:{_MORE_TAGS})\s+|(?-i:{_SHORT_TAGS})\s+(?!(?:\d{{3,4}}p|(?:s|e|ep) ?\d+|season|mkv|mp4)\b))"
+    r"(?!(?:19|20)\d\d\b(?! (?:19|20)\d\d)))+", re.I)
 _GROUPS = re.compile(
     r"^(?:by .*|new episode|intermedia|telly|psa|pahe|archie|primefix|extraflix|persub|imediashare|galaxytv|"
     r"galaxyrg|moviehunt|rarbg|vista|avk|seriesland4u|filmterminal|lubokvideo|skymovieshd|moviesmod|moviesverse|mkvcage|ganool|yts|tvseriesx|\d+)\b.*$", re.I)
+_BEHIND = re.compile(r"(?<=\w) (?:thlakorn|fanszz\d?|hardsub|softsub)$", re.I)
 _SMALL_CAPS = str.maketrans("ᴀʙᴄᴅᴇꜰғɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡʏᴢ×", "abcdeffghijklmnopqrstuvwyzx")
 _LABEL = re.compile(r"^\W*(?:(?:file|movie|series)\s*)?(?:name|title|movie|series|file)\W*[:➠➤»=~∆-]+\W*", re.I)
 _MORE = re.compile(  # "🔊 Audio : Hindi, English" in a caption
@@ -151,6 +212,7 @@ def _add_p(text):
 
 def _read(text):
     """The details written in one name. Lists for the ones that can be there more than once."""
+    text = re.sub(r"\s+", " ", re.sub(r"[\[\](){}【】|,;~\"“”]+|\s[-+:]+(?=\s)|\s\+", " ", text)).strip(" -:")
     found = {"languages": [], "video": [], "subtitles": [], "groups": 0, "tagged": bool(_TAGS.match(text))}
     text = re.sub(r"\b(s\d\de\d\d|(?:19|20)\d\d)(?=\d{3,4}p\b)", r"\1 ", text, flags=re.I)  # "2015720p"
     # "2018Tamil", "2020S01E02", but not "The 1970s", "1920x1080", "2010bit" and "2000MB"
@@ -161,10 +223,21 @@ def _read(text):
     text = re.sub(rf"([^\W\d_]{{2}})({_LINES}p)(?={word})(?!.*\b{_LINES}p\b)", r"\1 \2", text, flags=re.I)
     text = re.sub(rf"(?<![^\W_])({_LINES}p)(?=[^\W\d_])(?!p\b)(?={word})(hevc(?=10bit))?", r"\1 \2 ", text, flags=re.I)
     text = re.sub(r"(?<=\d)(?=x26[45](?!\d))", " ", text, flags=re.I)  # "DD 5 1x265"
+    text = re.sub(r"\b(360|480|540|720) (?:hs|hardsub|softsub)\b(?! web)", r"\1p", text, flags=re.I)
+    text = re.sub(r"(?<=\w)(?: (?:anime )?series z| ?sl ?animebay)\b", "", text, flags=re.I)  # tags behind the title
     text = _add_p(text)
     text = re.sub(r"^(?:tg|telegram)\s+(?=\S+ \S)", "", _TAGS.sub("", text), flags=re.I)
-    text = re.sub(r"^0\d{3} (\d{3,4}p) (.+)", r"\2 \1", text)  # "0901 480p Mumbaikar": the date in front
-    text = re.sub(r"\s+", " ", re.sub(r"[\[\](){}【】|,;~\"“”]+|\s[-+:]+(?=\s)|\s\+", " ", text)).strip(" -:")
+    text = _EPISODE_TAGS.sub("", text)
+    text = re.sub(r"^(ep?\d+) (\d+ filmserial)", r"\1-\2", text, flags=re.I)  # "Ep9 10 FilmSerial Korean Signal"
+    text = re.sub(r"^(ep?(?: ?\d+|\d+-\d+) )(.+)", lambda m: m[1] + _TAGS.sub("", m[2]), text, flags=re.I)  # "Ep5 niloofarss902 Signal"
+    text = re.sub(r"^(ep? ?\d+) END (?=\S)", r"\1 ", text, flags=re.I)  # "E10 END Strangers From Hell"
+    if not re.search(r"\b(?:s ?\d|e(?:p|pisodes?)? ?\d|season\b|\d+x\d|(?:19|20)\d\d\b)", text, re.I):
+        text = re.sub(r"^(\d{1,3}) (?=filmserial)", r"E\1 ", text, flags=re.I)
+        text = re.sub(r"^(?!007)(0\d{1,3}) (?=[^\W\d])(?!hevc|hq)", r"E\1 ", text, flags=re.I)  # "0320 One Piece"
+    elif not re.search(r"\b(?:s ?\d|e(?:p|pisodes?)? ?\d|season\b)", text, re.I):
+        text = re.sub(r"^0[1-9] (?=[^\W\d])", "", text)  # "08 Live and Let Die 1973": a number in a list of films
+    # "0901 480p Mumbaikar": the date in front, "HEVC Batman Begins 2005": the quality or the codec
+    text = re.sub(r"^(?:0\d{3} (?=\d{3,4}p ))?((?:(?:\d{3,4}p|[hx]26[45]|hevc|bluray|hdts|s print) (?:• ?)?)+)(.+)", r"\2 \1", text, flags=re.I)
     marks = [(m, *_RULES[int(m.lastgroup[1:])][:2]) for m in _SCAN.finditer(text)]
 
     def gap(n):  # the words between two marks
@@ -225,13 +298,33 @@ def _read(text):
         sound = what == "channels" and first > 1 and marks[first - 2][1] == "languages" and not gap(first - 1)  # "Hindi 5 1"
         if not sound and what not in _WEAK - {"junk", "short", "platform", "channels"}:
             break
-        if re.search(r"\b(?:the|an?|no|in|of|and|my)$", before, re.I):  # "The English 2022"
+        in_hindi = marks[first - 1][2] == "Hindi" and re.search(r"\w in$", before, re.I)  # "Chip In Hindi S01E13"
+        if re.search(r"\b(?:the|an?|no|in|of|and|my)$", before, re.I) and not in_hindi:  # "The English 2022"
             break
         first -= 1
     title = text[:marks[first][0].start() if first < len(marks) else len(text)].strip(" -:&'")
     if not title or marks and marks[0][0].start() == 0 and marks[0][1] in ("se", "episode", "season"):
         first = 0  # "E06 Start Up 2020 540p": the title comes after the episode
-        title = next((gap(n) for n in range(1, len(marks) + 1) if gap(n)), "")
+        title = ""
+        start = next((n for n in range(1, len(marks) + 1) if gap(n)), None)
+        if start:  # up to the next detail, with the weak words in it: "E05 My Roommate is a Gumiho 720p"
+            stop = next((n for n in range(start, len(marks)) if marks[n][1] not in _WEAK), len(marks))
+            while stop > start and not gap(stop):
+                stop -= 1
+            while start > 1 and len(marks[start - 1][0][0]) == 1:  # "E11 A Poem a Day", "E01 L U C A The Beginning"
+                start -= 1
+            title = text[marks[start - 1][0].end():marks[stop][0].start() if stop < len(marks) else len(text)].strip(" -:&'")
+    elif first < len(marks) and marks[first][2] == "Hindi":
+        title = re.sub(r"(?<=\w) in$", "", title, flags=re.I)
+    # "Naruto 014", "One Piece 506 720p": the episode, but not "Rx 100", "Class of 07" and anything with a year
+    title = _BEHIND.sub("", title)
+    number = re.fullmatch(r"(.*[^\W\d].*?) (0\d{1,3}|[1-9]\d\d|1[01]\d\d)(?: (0\d{1,3}|[1-9]\d\d))?", title)
+    if number and (re.search(r" (?:19\d|20[0-2])$", text) or re.fullmatch(_LINES, number[2]) and "quality" not in [w for _, w, _ in marks]):
+        # "Wonder Woman 201": the year was cut off there, "Argo 720": the quality
+        number = None
+    if (number and not any(what in ("se", "season", "episode", "year") for _, what, _ in marks)
+            and not re.search(r"\b(?:of|rx|siren|dial|section|villa|family|manzil|prisoner|article|room|area|code|part|movie|dubbed|hindi)$", number[1], re.I)):
+        title, found["episode"] = number[1], _range([n for n in number.groups()[1:] if n])
     found["title"] = title.title() if title.islower() and marks else title
 
     for n, (m, what, value) in list(enumerate(marks))[first:]:
@@ -275,6 +368,7 @@ def _read(text):
             name = text[m.end():marks[end][0].start() if end < len(marks) else len(text)].strip(" -:&'")
             if end == len(marks):  # "Part 2 1": "1080p" was cut off
                 name = re.sub(r"(part ?\d+) \d$", r"\1", name, flags=re.I)
+            name = _BEHIND.sub("", name)
             if name != title and re.search(r"[^\W\d_]{2}", name) and not _GROUPS.match(name) and len(name.split()) <= 12:
                 found["episode_title"] = name
     if "uhd" in found:  # "UHD BluRay 1080p" is 1080p
@@ -346,6 +440,8 @@ def _title(name, caption):
     """The better one of the two titles: without an uploader's tag, and not cut off."""
     a, b = name["title"], caption.get("title", "")
     if not b or (name["groups"] and not caption["groups"]):
+        return a
+    if a and name["tagged"] and _squash(b).endswith(_squash(a)):  # "Mallu Movies Kaaval", in the caption "Movies Kaaval"
         return a
     if not a or not name["groups"]:
         return b
