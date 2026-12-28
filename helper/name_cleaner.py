@@ -2,6 +2,7 @@
 """Rule-based file name cleaning: strips uploader tags, links and @mentions, normalises separators."""
 import os
 import re
+from urllib.parse import unquote
 
 # Words that mark a bracket group or a chunk as uploader junk, e.g. "[Join @XYZ]", "(TG - MovieHub)".
 JUNK_WORDS = r"join|telegram|tg|channel|uploaded|upload|powered|presents|www|https?|t\.me|subscribe"
@@ -20,6 +21,8 @@ _EMPTY_BRACKET = re.compile(r"[\[\(\{]\s*[-_.\s]*[\]\)\}]")
 _KEEP_DOTS = re.compile(r"(?<![0-9])([0-9])\.([0-9])(?![0-9])|\b([HhXx])\.(26[45])\b")
 _DOT_MARK = "\u2024"  # one-dot leader, put back as "." at the end
 _GROUP_URL = re.compile(r"-(?=(?:www\.|https?://))", re.I)  # "H.264-www.site.com" -> split before the link
+# "%20" and other codes from web addresses. Letters and numbers never have one: "100%Fan" and "JLP2%720p" stay
+_CODES = re.compile(r"(?:%(?:0a|2[\da-f]|3[a-f]|40|5[b-f]|60|7[b-e]|[c-f][\da-f](?:%[89ab][\da-f])+))+", re.I)
 KNOWN_EXTS = {
     "mkv", "mp4", "avi", "mov", "m4v", "webm", "ts", "m2ts", "flv", "wmv", "mpg", "mpeg", "vob", "3gp",
     "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "ac3", "eac3", "dts", "mka",
@@ -42,6 +45,12 @@ def split_ext(file_name):
     return base, ext.lower()
 
 
+def decode(text):
+    """"The%20Matrix%202003" -> "The Matrix 2003". A code that was cut off at the end goes."""
+    new = _CODES.sub(lambda m: unquote(m[0], errors="ignore"), text)
+    return text if new == text else re.sub(r"(?:%[c-f][\da-f])?(?:%[\da-f]?)?$", "", new, flags=re.I)
+
+
 def safe_name(text):
     """A typed or sender-given name as one plain file name: no folders, no line breaks."""
     return re.sub(r"[/\\\x00-\x1f]", " ", text).strip()
@@ -60,7 +69,7 @@ def has_ad(text):
 def clean_name(file_name):
     """'[Join @XYZ] The.Movie.2024.1080p.WEB-DL.www.site.com.mkv' -> ('The Movie 2024 1080p WEB-DL', '.mkv')."""
     base, ext = split_ext(file_name)
-    text = base
+    text = decode(base)
     if " " not in text:  # "@Other_Leo_2023", "www.site.com.Leo.2023": without spaces the @name or the link would never end
         text = _SITE.sub(r"\g<0> ", text.replace("_", " "))
     text = _GROUP_URL.sub(" ", text)

@@ -5,7 +5,7 @@ import re
 import unicodedata
 
 from helper.media_tools import lang_name
-from helper.name_cleaner import clean_name, literal, safe_name, split_ext
+from helper.name_cleaner import clean_name, decode, literal, safe_name, split_ext
 
 NAME_FORMAT = ("{title} {year} {edition} {se} {pack} {episode_title} {quality} {video} {platform} {source} "
                "{languages} {dub} {audio} {codec} {subs}")
@@ -289,7 +289,7 @@ def _from_caption(caption, name):
             continue
         if _NO_NAME.match(line):
             continue
-        line, named = _LABEL.subn("", re.sub(r"^[^\w\[({@]+", "", line))
+        line, named = _LABEL.subn("", re.sub(r"^(?:(?!%[\da-fA-F]{2})[^\w\[({@])+", "", line))
         line = re.split(r"(?<=[. ](?:mkv|mp4|avi))\b", line, flags=re.I)[0]  # words after the file name don't belong to it
         line = re.sub(r"[. ](mkv|mp4|avi)$", r".\1", line, flags=re.I)
         details = _read(clean_name(line)[0]) if re.search(r"[^\W\d_]{2}", line) else None
@@ -530,6 +530,7 @@ def short_name(file_name, tag=None, keep_tag=False):
     base, ext = split_ext(file_name)
     if not _too_long(base):
         return file_name
+    base = safe_name(decode(base))
     front = re.match(re.escape(tag) + r"[\s._-]*", base)[0] if tag and base.startswith(tag) else ""
     base = base[len(front):]
     parts = _parts(base)
