@@ -14,7 +14,7 @@ from helper.database import *
 from helper.media_tools import probe
 from helper.menus import FILE_GONE, check_plan, sent_file
 from helper.pictures import picture_settings, prepare_pictures
-from helper.smart_name import NAME_FORMAT, add_tag, file_details, new_caption
+from helper.smart_name import NAME_FORMAT, add_tag, file_details, new_caption, short_name
 import os, random, time, asyncio, humanize
 from PIL import Image
 from datetime import timedelta
@@ -109,6 +109,12 @@ async def _fetch(bot, ms, file, new_filename, workdir):
     return final_path, new_filename
 
 
+def _file_name(user_id, file_name):
+    """The name of the uploaded file. Telegram would cut a long one; the caption shows the full name."""
+    user = find_one(user_id)
+    return short_name(file_name, user.get("name_tag"), user.get("keep_tag"))
+
+
 async def _caption(ms, file, final_path, file_name):
     """The user's caption with the file's details filled in, or just the file name."""
     user = find_one(ms.chat.id)
@@ -198,7 +204,7 @@ async def vid(bot, update, file, new_filename, workdir):
     sent = await (app if big else bot).send_video(
         LOG_CHANNEL if big else update.from_user.id,
         video=final_path,
-        file_name=new_filename,
+        file_name=_file_name(user_id, new_filename),
         thumb=ph_path,
         video_cover=cover_path,
         duration=duration,
@@ -232,7 +238,7 @@ async def doc(bot, update, file, new_filename, workdir):
     sent = await (app if big else bot).send_document(
         LOG_CHANNEL if big else update.from_user.id,
         document=final_path,
-        file_name=new_filename,
+        file_name=_file_name(user_id, new_filename),
         thumb=ph_path,
         caption=caption,
         progress=progress_for_pyrogram,
@@ -264,7 +270,7 @@ async def aud(bot, update, file, new_filename, workdir):
     await bot.send_audio(
         update.message.chat.id,
         audio=final_path,
-        file_name=new_filename,
+        file_name=_file_name(user_id, new_filename),
         caption=caption,
         thumb=ph_path,
         duration=duration,

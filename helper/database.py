@@ -65,7 +65,8 @@ def setpicture(chat_id, **settings):
 
 
 def setname(chat_id, **settings):
-    """name_format: how the AI writes new names, name_tag: the text in front of every new name. None: not set."""
+    """name_format: how the AI writes new names, name_tag: the text in front of every new name. None: not set.
+    keep_tag: the tag stays in names that are too long for Telegram, at any cost."""
     dbcol.update_one({"_id": chat_id}, {"$set": settings})
 
 

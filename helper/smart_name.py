@@ -412,6 +412,101 @@ def add_tag(file_name, tag):
     return _fit(tag + ("." if "." in base and " " not in base else " ") + base, ext)
 
 
+# What stays in a name that is too long. Then comes the tag, and then the other details, the most important first.
+_MUST = ("title", "year", "se", "season", "episode", "quality")
+_EXTRAS = ("languages", "source", "platform", "edition", "pack", "video", "dub", "audio_type", "codec", "audio", "subs", "words")
+
+_WORD = r"(?:[^\W_]|[\u0900-\u0eff])+"  # \w leaves out the vowel signs of Indian letters
+
+
+def _too_long(base):
+    """Telegram writes "_" for every gap and cuts a name at the first gap after 63 letters (seen in 88,000 real names)."""
+    return bool(re.search(r"[\W_]", re.sub(r"[^\w@:+]+", "_", base).strip("_")[63:]))
+
+
+def _parts(base):
+    """Where each detail stands in a name: [[start, end, what], ...]. "words" is text that is no detail, like an episode's title."""
+    text, front = re.sub("[._]", " ", base), 0
+    for m in _SCAN.finditer(text):  # "[1080p] [WEB-DL] Dark (2017)": the title comes after these
+        if re.search(_WORD, text[front:m.start()]) or _RULES[int(m.lastgroup[1:])][0] in _WEAK | {"year"}:
+            break
+        front = m.end()
+    name = base[front:].replace("_", " ")
+    # A name that has only dots would look like one link: "Search.WWW.S01E08"
+    found = _read(clean_name((name if " " in name.strip() else name.replace(".", " ")) + ".mkv")[0])
+    words = re.findall(_WORD, found["title"])
+    title = re.compile(r"[\W_]*".join(words), re.I).search(base, front) if words else None
+    parts, seen = [[title.start(), title.end(), "title"]] if title else [], set()
+    for m in _SCAN.finditer(text):
+        what, value, _ = _RULES[int(m.lastgroup[1:])]
+        if title and m.start() < title.end() and m.end() > title.start():
+            continue
+        what = {"uhd": "quality", "channels": "audio"}.get(what, what)
+        if what == "short" and value in found["languages"]:
+            what = "languages"
+        if what in _MUST and (what in seen or what in ("season", "episode") and "se" in seen) or what not in _MUST + _EXTRAS:
+            what = "words"
+        seen.add(what)
+        parts.append([m.start(), m.end(), what])
+    parts.sort()
+    ends = [0] + [end for _, end, _ in parts]
+    for start, end in zip(ends, [start for start, _, _ in parts] + [len(base)]):  # the text between two details
+        text = re.search(rf"{_WORD}(?:.*{_WORD})?", base[start:end])
+        if text:
+            parts.append([start + text.start(), start + text.end(), "words"])
+    if not title and any(what == "words" for _, _, what in parts):
+        min(part for part in parts if part[2] == "words")[2] = "title"
+    result = []
+    for part in sorted(parts):
+        if result and part[2] == result[-1][2] and not re.search(r"[\[\](){}]", base[result[-1][1]:part[0]]):
+            result[-1][1] = part[1]  # "Hindi + English" stays together
+        else:
+            result.append(part)
+    return result
+
+
+def _without(base, parts):
+    """The name without these parts, and without the gaps and empty brackets they would leave."""
+    for start, end, _ in sorted(parts, reverse=True):
+        base = base[:start] + "\0" + base[end:]
+    before = None
+    while before != base:
+        before, base = base, re.sub(r"[\[({][\s._+,&\0-]*\0[\s._+,&\0-]*[\])}]", "\0", base)
+
+    def joint(m):
+        if m.string[:m.start()][-1:] in "[({" or m.string[m.end():][:1] in "])}":  # "" is in both: the start or the end
+            return ""
+        return min((gap for gap in re.split("\0+", m[0]) if gap), key=len, default=" ")
+    return re.sub(r"[\s._+,&\0-]*\0[\s._+,&\0-]*", joint, base).strip(" -_.+,&")
+
+
+def short_name(file_name, tag=None, keep_tag=False):
+    """A name that Telegram doesn't cut. The title, year, episode and quality come first, then the tag, then the rest.
+    keep_tag: the tag stays at any cost, and the title gets shorter instead."""
+    base, ext = split_ext(file_name)
+    if not _too_long(base):
+        return file_name
+    front = re.match(re.escape(tag) + r"[\s._-]*", base)[0] if tag and base.startswith(tag) else ""
+    base = base[len(front):]
+    parts = _parts(base)
+    extras = sorted((p for p in parts if p[2] not in _MUST), key=lambda p: _EXTRAS.index(p[2]))
+    if front and not keep_tag and _too_long(front + _without(base, extras)):
+        front = ""
+    title = next((p for p in parts if p[2] == "title"), None)
+    if title and _too_long(front + _without(base, extras)):
+        whole, end = base[:title[1]], title[1]
+        ends = [m.end() for m in re.finditer(_WORD, whole) if m.end() > title[0]]
+        for end in ends[-2::-1] + list(range(ends[0] - 1, title[0], -1)):  # word by word, then letter by letter
+            if not _too_long(front + _without(base, extras + [[end, title[1], "title"]])):
+                break
+        return front + _without(base, extras + [[end, title[1], "title"]]) + ext
+    for part in extras[:]:
+        rest = [p for p in extras if p is not part]
+        if not _too_long(front + _without(base, rest)):
+            extras = rest
+    return front + _without(base, extras) + ext
+
+
 def clean_tag(text):
     """A user's tag as it can stand in a file name. Empty when there is none or it is too long."""
     tag = " ".join(re.sub(r'[<>"/\\|?*]', " ", text).split())

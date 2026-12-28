@@ -31,7 +31,7 @@ from helper.menus import STYLE, esc, keyboard
 from helper.name_cleaner import literal, render_name, safe_name, split_ext
 from helper.pictures import picture_settings, prepare_pictures
 from helper.progress import humanbytes
-from helper.smart_name import NAME_FORMAT, add_tag, file_details, new_caption, new_name, read_details
+from helper.smart_name import NAME_FORMAT, add_tag, file_details, new_caption, new_name, read_details, short_name
 
 log = logging.getLogger("auto")
 
@@ -615,7 +615,7 @@ async def _process(job, workdir):
     elif kind == "auto":
         kind = "video" if has_video else ("audio" if has_audio else "document")
     await qdb.set_stage(job["_id"], "uploading", 0)
-    file = {"file_name": new_filename, "caption": caption, "thumb": thumb}
+    file = {"file_name": short_name(new_filename, owner_tag(pipe, owner), owner.get("keep_tag")), "caption": caption, "thumb": thumb}
     if kind != "document":
         file["duration"] = info["duration"]
     if kind == "video":

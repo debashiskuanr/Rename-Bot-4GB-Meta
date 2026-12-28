@@ -11,7 +11,7 @@ from helper.menus import STYLE, ask, esc, keyboard, show, waiting
 from helper.pictures import (WM_COLORS, WM_MAX_LENGTH, WM_MAX_LINES, WM_PLACES, WM_SIZES, WM_STRENGTHS,
                              picture_settings, sample_picture, undrawable)
 from helper.smart_name import (CAPTION_FIELDS, DOT_FORMAT, NAME_FORMAT, clean_tag, example_name, format_error,
-                               new_caption)
+                               new_caption, short_name)
 from script import script
 
 
@@ -83,17 +83,25 @@ def watermark_page(user_id):
 
 def filename_page(user_id):
     user = _user(user_id)
-    form, tag = user.get("name_format") or NAME_FORMAT, user.get("name_tag")
+    form, tag, keep = user.get("name_format") or NAME_FORMAT, user.get("name_tag"), user.get("keep_tag")
     own = form not in (NAME_FORMAT, DOT_FORMAT)
-    text = f"<b>📁 File name</b>\n\n<b>AI rename writes names like this:</b>\n<code>{esc(example_name(form, tag))}</code>\n\n"
+    example = example_name(form, tag)
+    short = short_name(example, tag, keep)
+    text = f"<b>📁 File name</b>\n\n<b>AI rename writes names like this:</b>\n<code>{esc(example)}</code>\n\n"
+    if short != example:
+        text += f"<b>That is too long for Telegram, so the file is called:</b>\n<code>{esc(short)}</code>\nThe caption shows the full name.\n\n"
     if own:
         text += f"<b>Your format:</b>\n<code>{esc(form)}</code>\n\n"
     text += f"<b>Your tag, in front of every new name:</b> {f'<code>{esc(tag)}</code>' if tag else 'off'}"
+    if tag:
+        text += "\n<b>In long names:</b> " + ("always there. A long title gets shorter instead." if keep else
+                                              "only if the title, year, episode and quality leave room for it.")
     tick = lambda on, label: f"✅ {label}" if on else label
     return text, keyboard(
         [(tick(form == NAME_FORMAT, "Spaces"), "name_spaces"), (tick(form == DOT_FORMAT, "Dots"), "name_dots"),
          (tick(own, "My format"), "name_format")],
         [("✏️ Change tag", "name_tag"), ("🗑 Remove tag", "name_untag")] if tag else [("🏷 Add a tag", "name_tag")],
+        [(f"🏷 Tag in long names: {'always' if keep else 'smart'}", "name_keep")] if tag else [],
         [("🔙 Settings", "settings")],
     )
 
@@ -247,6 +255,14 @@ async def choose_name(bot, query):
         setname(user_id, name_tag=None)
     else:
         setname(user_id, name_format=DOT_FORMAT if choice == "dots" else None)
+    await query.answer("Saved ✅")
+    await show(query.message, *filename_page(user_id))
+
+
+@Client.on_callback_query(filters.regex("^name_keep$"))
+async def keep_tag(bot, query):
+    user_id = query.from_user.id
+    setname(user_id, keep_tag=not _user(user_id).get("keep_tag"))
     await query.answer("Saved ✅")
     await show(query.message, *filename_page(user_id))
 
