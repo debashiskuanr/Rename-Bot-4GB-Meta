@@ -45,15 +45,17 @@ _PLATFORMS = {
 _BEFORE_WEB = "HS|JC|MAX|MX|AHA|VIKI|CR|PMTP|PCOK|KCW|CHTV|LGP|SONY|VOOT|ETV|STAN|iP|JIO"  # too short to trust elsewhere
 
 # (what it says, how to write it (None: work it out in _read), what it looks like). The first one that fits wins.
+# "E01-E04", "E01 to E04", "E01T04", "E01 T E04", "E01 E04". Not "E01 T20 World Cup"
+_LAST = r"(?: ?(?:-|to?|~|&)? ?(?:episode|ep|e) ?\d{1,4}|(?:t| t )\d{1,3})?"
 _MANY = r"(?: ?(?:-|to|~) ?\d{1,4}| \d{2,3}(?= (?:\d{3,4}p|web|hdrip|bluray|hevc|hindi|tamil|org|combined|complete|dual|multi)))?"
 _RULES = [
     ("size", "", r"\d+(?:\.\d+)? ?[mg]b"), ("size", "", r"\d+ ?kbps"),
-    ("se", None, r"s(?:eason)? ?\d{1,2} ?-? ?(?:episodes?|ep|e) ?\d{1,4}"
-                 r"(?: ?(?:-|to|~|&)? ?(?:episode|ep|e) ?\d{1,4})?" + _MANY),
+    ("se", None, r"s(?:eason)? ?\d{1,2} ?-? ?(?:episodes?|ep|e) ?\d{1,4}" + _LAST + _MANY),
     ("se", None, r"\d{1,2}x\d{2,3}"),
     ("se", None, r"s\d{1,2} ?-? ?(?!360|480|540|576|720)\d{2,3}" + _MANY),
     ("season", None, r"s(?:eason)? ?\d{1,2}(?: ?(?:-|to) ?(?:s|season)? ?\d{1,2})?"),
-    ("episode", None, r"(?:(?:episodes?|epi?) ?|e)\d{1,4}(?: ?(?:-|to|~) ?(?:e|ep)? ?\d{1,4})?"),
+    ("episode", None, r"(?:(?:episodes?|epi?) ?|e)\d{1,4}" + _LAST + _MANY),
+    ("episode", None, r"e \d{1,3}(?: ?(?:-|to|~) ?| t )(?:ep?)? ?\d{1,3}"),  # "E 01 To 07", but not "Jung E 2023"
     ("year", None, r"(?:19[2-9]|20[0-4])\d"),
     ("video", "DS4K", "ds4k"), ("quality", None, r"\d{3,4}p"), ("uhd", "2160p", "4k(?: ?uhd)?|uhd"),
     ("source", "WEB-DL", r"(?:true )?web ?-? ?dl(?: ?rip)?"), ("source", "WEBRip", "web ?-? ?rip"), ("source", "WEB", "web"),
@@ -82,7 +84,7 @@ _RULES = [
     *(("languages", name, words) for name, (words, _) in _LANGUAGES.items()),
     *(("short", name, words) for name, (_, words) in _LANGUAGES.items()),
     ("movie", "", r"full (?:hd )?movies?"),
-    ("junk", "", r"org(?:inal)?|original|audio|hq|hd|proper|movies?|web ?series|series|"
+    ("junk", "", r"org(?:inal)?|original|audio|hq|hd|proper|movies?|(?:hot )?(?:web ?)?series|"
                  r"south|hollywood|bollywood|new|esu?|msu?|x2?|[a-z]"),
 ]
 _SCAN = re.compile("|".join(rf"(?P<r{i}>(?<![^\W_])(?:{p})(?![^\W_]))" for i, (_, _, p) in enumerate(_RULES)), re.I)
@@ -302,6 +304,8 @@ def read_details(file_name, caption="", info=None, heard=None):
         d["source"] = line["source"]
     d["video"] = " ".join(longest("video"))
     season, episode, seasons = first("season"), first("episode"), first("seasons") or []
+    if episode and (line.get("episode") or [])[:1] == episode:
+        episode = line["episode"]  # "S01E01" in the name, "S01E01T03" in the caption: the name was cut off there
     d["season"] = season.zfill(2) if season else ""
     d["episode"] = "-".join(e.zfill(2) for e in episode) if episode else ""
     d["se"] = (f"S{d['season']}" if season else "") + ("E" + d["episode"].replace("-", "-E") if episode else "")
