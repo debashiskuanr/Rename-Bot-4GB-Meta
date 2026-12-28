@@ -51,6 +51,11 @@ def literal(text):
     return re.sub(r"\*\*|__|--|~~|\|\||[`<>\[]", lambda m: "".join(f"&#{ord(c)};" for c in m[0]), str(text))
 
 
+def has_ad(text):
+    """True when a text names a website, Telegram or an @channel."""
+    return bool(_URL.search(text) or _MENTION.search(text) or re.search(r"\btelegram\b", text, re.I))
+
+
 def clean_name(file_name):
     """'[Join @XYZ] The.Movie.2024.1080p.WEB-DL.www.site.com.mkv' -> ('The Movie 2024 1080p WEB-DL', '.mkv')."""
     base, ext = split_ext(file_name)

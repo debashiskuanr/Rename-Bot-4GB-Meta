@@ -1,7 +1,7 @@
 # helper/auto_worker.py
 """Auto Rename: source channel post -> MongoDB queue -> one worker renames the files one by one.
 
-Per file: rules -> backup -> download -> new name -> wipe old metadata + write ours (no re-encode) -> thumbnail
+Per file: rules -> backup -> download -> new name -> new title + our metadata (no re-encode) -> thumbnail
 -> caption -> upload to the destination channel, or replace the file in the source post -> delete temp files.
 
 Telegram numbers a channel's posts 1, 2, 3 ... so a source is read by number, from the last post that was read
@@ -576,7 +576,7 @@ async def _process(job, workdir):
         original += split_ext(os.path.basename(path))[1] or (".mp4" if msg.video else "")
     new_filename = await file_name_for(pipe, owner, original, msg.caption, path)
 
-    # 4. Metadata: wipe everything old, write ours (stream copy, no re-encode)
+    # 4. Metadata: the new title and our text (stream copy, no re-encode). An empty text wipes everything old
     await qdb.set_stage(job["_id"], "cleaning metadata")
     tag_text = pipe["metadata_text"] if pipe["metadata_text"] is not None else (owner.get("metadata_code") or "")
     info = await probe(path)
@@ -584,7 +584,7 @@ async def _process(job, workdir):
     os.makedirs(out_dir, exist_ok=True)
     final_path = os.path.join(out_dir, new_filename.replace(":", ""))  # Windows can't save a name with ":"
     warning = None
-    if has_av(info) and await clean_metadata(path, final_path, tag_text, info):
+    if has_av(info) and await clean_metadata(path, final_path, split_ext(new_filename)[0], tag_text, info):
         os.remove(path)  # free the space early
     else:
         if has_av(info):

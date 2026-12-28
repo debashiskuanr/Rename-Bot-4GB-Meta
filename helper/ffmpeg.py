@@ -21,11 +21,11 @@ from .smart_name import must_listen, new_name, read_details
 
 
 
-async def add_metadata(input_path, output_path, metadata, ms):
-    """Wipe every old tag (title, comments, track names, chapters) and write ours. Languages are kept."""
+async def add_metadata(input_path, output_path, title, metadata, ms):
+    """Write the new title and the user's text. Other old information stays, but not the ads in it."""
     step(ms, "🏷 Cleaning Old Metadata & Adding Yours...  ⚡", os.path.getsize(input_path), output_path)
     try:
-        if await clean_metadata(input_path, output_path, metadata or ""):
+        if await clean_metadata(input_path, output_path, title, metadata or ""):
             return output_path
     except Exception:
         logging.exception("Adding the metadata failed")

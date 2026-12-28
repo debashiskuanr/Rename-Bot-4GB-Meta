@@ -120,7 +120,8 @@ def caption_page(user_id):
 def metadata_page(user_id):
     user = _user(user_id)
     on = user.get("metadata")
-    text = f"<b>🏷 Metadata</b>\n\nYour text, written into each file:\n➜ <code>{esc(user.get('metadata_code'))}</code>"
+    text = f"<b>🏷 Metadata</b>\n\nYour text, written into each file:\n➜ <code>{esc(user.get('metadata_code'))}</code>\n\n" \
+           "The title is the new file name. Other old information stays, but not links and @names."
     return text, keyboard(
         [("Metadata: ON ✅", "metadata_1") if on else ("Metadata: OFF ❌", "metadata_0")],
         [("✏️ Change text", "cutom_metadata")],

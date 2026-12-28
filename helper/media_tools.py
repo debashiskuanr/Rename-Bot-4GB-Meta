@@ -5,6 +5,8 @@ import json
 import logging
 import os
 
+from helper.name_cleaner import has_ad
+
 log = logging.getLogger(__name__)
 
 # ISO 639-2 (and a few 639-1) codes -> display names, for audio/subtitle track titles.
@@ -56,10 +58,11 @@ async def run(cmd, timeout=None):
 
 
 async def probe(path):
-    """Return {'duration', 'width', 'height', 'streams': [...]} for a local file (empty streams if not media)."""
-    info = {"duration": 0, "width": 0, "height": 0, "streams": []}
+    """Return {'duration', 'width', 'height', 'streams': [...], 'tags': {...}, 'chapters': [names]} for a local file
+    (empty streams if not media)."""
+    info = {"duration": 0, "width": 0, "height": 0, "streams": [], "tags": {}, "chapters": []}
     code, out, err = await run([
-        "ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path
+        "ffprobe", "-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", path
     ], timeout=120)
     if code != 0 or not out:
         log.warning("ffprobe failed for %s: %s", path, err.decode(errors="ignore")[-300:])
@@ -69,6 +72,8 @@ async def probe(path):
         info["duration"] = int(float(data.get("format", {}).get("duration") or 0))
     except ValueError:
         pass
+    info["tags"] = data.get("format", {}).get("tags") or {}
+    info["chapters"] = [(c.get("tags") or {}).get("title") or "" for c in data.get("chapters", [])]
     for s in data.get("streams", []):
         kind = s.get("codec_type")
         if kind == "video" and s.get("disposition", {}).get("attached_pic"):
@@ -83,6 +88,7 @@ async def probe(path):
             "title": tags.get("title"),
             "filename": tags.get("filename"),  # of an attachment, such as a font
             "mimetype": tags.get("mimetype"),
+            "tags": tags,
         })
         if kind == "video" and not info["width"]:
             info["width"] = s.get("width") or 0
@@ -94,10 +100,16 @@ def has_av(info):
     return any(s["type"] in ("video", "audio") for s in info["streams"])
 
 
-async def clean_metadata(src, dst, tag_text="", info=None):
-    """Copy src to dst without re-encoding, wiping ALL old metadata (global, per-track, chapters)
-    and writing our own. Track language tags are read first and written back, so players still
-    show the right language. Audio/subtitle titles become e.g. "Hindi - <tag_text>".
+def _without_ads(option, tags, ours):
+    """ffmpeg options that take ads out of the old tags, and other versions of the ones we write ("title-eng")."""
+    return [part for key, value in tags.items() if key.lower() not in ours
+            and (has_ad(f"{key} {value}") or key.split("-")[0].lower() in ours) for part in (option, f"{key}=")]
+
+
+async def clean_metadata(src, dst, title, tag_text="", info=None):
+    """Copy src to dst without re-encoding. The old metadata stays, but not the ads in it. The title becomes
+    the new one, and tag_text goes into the comment, the artist and the track names, e.g. "Hindi - <tag_text>".
+    Without a tag_text ALL old metadata is wiped (global, per-track, chapters), except the languages of the tracks.
     Fonts and covers stay; data tracks (timecodes) are left out, because MP4 files can't be written with them.
     Returns True on success."""
     info = info or await probe(src)
@@ -115,11 +127,11 @@ async def clean_metadata(src, dst, tag_text="", info=None):
     cmd = ["ffmpeg", "-y", "-v", "error", "-i", src]
     for s in kept:
         cmd += ["-map", f"0:{s['index']}"]
-    cmd += [
-        "-c", "copy",
-        "-map_metadata", "-1", "-map_metadata:s", "-1", "-map_chapters", "-1",
-        "-fflags", "+bitexact",
-    ]
+    cmd += ["-c", "copy", "-fflags", "+bitexact"]
+    if not tag_text:
+        cmd += ["-map_metadata", "-1", "-map_metadata:s", "-1"]
+    if not tag_text or any(map(has_ad, info["chapters"])):
+        cmd += ["-map_chapters", "-1"]
     pictures = []
     for s in covers:  # ffmpeg would copy a cover as a second video track, so it is saved and attached again
         kind = s["codec"].replace("mjpeg", "jpeg")
@@ -129,15 +141,19 @@ async def clean_metadata(src, dst, tag_text="", info=None):
                                   "-frames:v", "1", "-update", "1", picture])
         if code == 0:
             cmd += ["-attach", picture]
-            kept.append({"type": "attachment", "language": None, "filename": name, "mimetype": f"image/{kind}"})
+            kept.append({"type": "attachment", "language": None, "filename": name, "mimetype": f"image/{kind}", "tags": {}})
             pictures.append(picture)
         else:
             log.warning("The cover of %s could not be kept: %s", src, err.decode(errors="ignore")[-300:])
     if tag_text:
-        for key in ("title", "comment", "artist", "author"):
-            cmd += ["-metadata", f"{key}={tag_text}"]
+        ours = {"title": title, "comment": tag_text, "artist": tag_text, "author": tag_text}
+        cmd += _without_ads("-metadata", info["tags"], ours)
+        for key, value in ours.items():
+            cmd += ["-metadata", f"{key}={value}"]
 
     for idx, s in enumerate(kept):
+        if tag_text:
+            cmd += _without_ads(f"-metadata:s:{idx}", s["tags"], ["title"] if s["type"] in ("video", "audio", "subtitle") else [])
         language = (s["language"] or "").strip()
         if language and language.lower() != "und":
             cmd += [f"-metadata:s:{idx}", f"language={language}"]

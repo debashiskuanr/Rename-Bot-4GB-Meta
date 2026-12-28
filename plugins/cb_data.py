@@ -103,7 +103,7 @@ async def _fetch(bot, ms, file, new_filename, workdir):
 
     final_path = f"{workdir}/{new_filename.replace(':', '')}"  # Windows can't save a name with ":"
     _, _, use_metadata, metadata = find(ms.chat.id)
-    if use_metadata and await add_metadata(path, final_path, metadata, ms):
+    if use_metadata and await add_metadata(path, final_path, split_ext(new_filename)[0], metadata, ms):
         return final_path, new_filename
     os.rename(path, final_path)
     return final_path, new_filename
