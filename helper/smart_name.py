@@ -532,17 +532,26 @@ def example_name(template, tag):
 def new_caption(template, values):
     """The user's caption. A part in [ ] is left out, with its text, when a word in it is not known: "[🎬 Season {season}]".
     [[ ]] does the same and shows real brackets: "[[{quality}]]" -> "[1080p]".
-    [ ] without such a word is normal text, and so is a link: [text](address)."""
+    [ ] without such a word is normal text, and so is a link: [text](address).
+    ( ) works as in file names: "({year})" is left out when nothing in it is known."""
+    def bracket(m):
+        words = [w for w in _VARIABLE.findall(m[1]) if w in values]
+        if all(values[w] for w in words):
+            return m[0]
+        known = _VARIABLE.sub(lambda v: v[0] if values.get(v[1], "?") else "", m[1])
+        return f"({' '.join(known.split())})" if any(values[w] for w in words) else "\2"
+
     def part(m, real=False):
         words = [w for w in _VARIABLE.findall(m[1]) if w in values]
         if not all(values[w] for w in words):
             return "\2"
         return f"\0{m[1]}\1" if real or not words else m[1]  # \0 and \1: brackets to show, put back below
 
-    text, before = re.sub(r"\[\[([^\[\]]*)\]\](?!\()", lambda m: part(m, real=True), template), None
+    text, before = re.sub(r"\[\[([^\[\]]*)\]\](?!\()", lambda m: part(m, real=True),
+                          re.sub(r"(?<!\])\(([^()\[\]\n]*)\)", bracket, template)), None
     while text != before:  # from the inside out: "[Season {season}[ Episode {episode}]]"
-        before, text = text, re.sub(r"\[([^\[\]]*)\](?!\()", part, text)
-    lines = [re.sub(" *\2[ \2]*", " ", line).strip() if "\2" in line else line for line in text.split("\n")
+        before, text = text, re.sub(r"\[([^\[\]]*)\](?!\()", part, re.sub("(?<!\\])\\( *\2[ \2]*\\)", "\2", text))
+    lines = [re.sub("(?<=\0) | (?=\1)", "", re.sub(" *\2[ \2]*", " ", line)).strip() if "\2" in line else line for line in text.split("\n")
              if "\2" not in line or line.strip(" \2")]
     text = "\n".join(lines).replace("\0", "[").replace("\1", "]")
     if "\2" in before:  # something was left out: no double gaps
