@@ -51,12 +51,11 @@ async def download_thumb(client, message):
 
         # kept in memory: with a file, two requests at the same time would overwrite each other's picture
         thumb = None
+        file = replied.video or replied.document or replied.audio or replied.animation
         if replied.photo:
             thumb = await client.download_media(replied.photo.file_id, file_name="thumb.jpg", in_memory=True)
-        elif replied.video and replied.video.thumbs:
-            thumb = await client.download_media(replied.video.thumbs[0].file_id, file_name="thumb.jpg", in_memory=True)
-        elif replied.document and replied.document.thumbs:
-            thumb = await client.download_media(replied.document.thumbs[0].file_id, file_name="thumb.jpg", in_memory=True)
+        elif file and file.thumbs:
+            thumb = await client.download_media(file.thumbs[0].file_id, file_name="thumb.jpg", in_memory=True)
 
         if thumb:
             await ms.edit("📤 Uploading thumbnail...")
