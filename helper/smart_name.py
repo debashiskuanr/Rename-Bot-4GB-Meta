@@ -57,6 +57,7 @@ _RULES = [
     ("episode", None, r"(?:(?:episodes?|epi?) ?|e)\d{1,4}" + _LAST + _MANY),
     ("episode", None, r"e \d{1,3}(?: ?(?:-|to|~) ?| t )(?:ep?)? ?\d{1,3}"),  # "E 01 To 07", but not "Jung E 2023"
     ("year", None, r"(?:19[2-9]|20[0-4])\d"),
+    ("part", None, r"part ?-? ?0?\d{1,2}(?:-\d\d| ?(?:&|and|to|\+|-)? ?part ?-? ?(?!0\d\d)0?\d{1,2})?"),  # see is_part()
     ("video", "DS4K", "ds4k"), ("quality", None, r"\d{3,4}p"), ("uhd", "2160p", "4k(?: ?uhd)?|uhd"),
     ("source", "WEB-DL", r"(?:true )?web ?-? ?dl(?: ?rip)?"), ("source", "WEBRip", "web ?-? ?rip|webhd ?rip"), ("source", "WEB", "web(?:hd)?"),
     ("source", "PreDVD", "(?:hq )?p(?:re ?-?)?dvd(?: ?rip|ri?)?"), ("source", "HDRip", "(?:hq )?hd ?-?rip"),
@@ -171,6 +172,22 @@ def _read(text):
             return False
         return marks[n - 1][1] not in ("se", "episode", "season", "junk") or (n + 1 < len(marks) and not gap(n + 1))
 
+    def is_part(n):  # "2021 1080p part001", "2023 S01 Part 2", but not "Dune Part 2 720p" and "S01E05 The Wedding Part 1"
+        number = re.search(r"\d+", marks[n][0][0])[0]
+        before = next((k for k in range(n - 1, -1, -1) if marks[k][1] not in ("junk", "part")), None)
+        if len(number) == 3:
+            return True
+        if before is not None and marks[before][1] in ("se", "episode"):
+            return not text[marks[before][0].end():marks[n][0].start()].strip(" -:")
+        if any(what not in _WEAK | {"part"} and m.start() for m, what, _ in marks[:n]):
+            return True
+        # "De Dhakka Part 01 1080p": written by new_name() for a film without a year
+        return number[0] == "0" and not gap(n + 1)
+
+    marks = [mark for n, mark in enumerate(marks) if mark[1] != "part" or not gap(n) or gap(n + 1) or n + 1 == len(marks)
+             or marks[n + 1][1] != "year" or re.search(r"\d{3}", mark[0][0])]  # "Dune Part 2 2024" is a title
+    parts = [m[0] for m, what, _ in marks if what == "part"]
+    marks = [mark for n, mark in enumerate(marks) if mark[1] != "part" or is_part(n)]
     marks = [mark for n, mark in enumerate(marks) if mark[1] != "print" or is_print(n)]
     marks = [mark for n, mark in enumerate(marks) if mark[0][0].lower() != "bangla" or not gap(n)
              or gap(n + 1) or n + 1 == len(marks) or marks[n + 1][1] != "year"]  # "Bhooth Bangla 2026" is a title
@@ -233,20 +250,26 @@ def _read(text):
             found.setdefault("quality", m[0].lower())
         elif what == "platform" and value is None:
             found.setdefault("platform", m[0].upper())
-        elif what == "year":
-            found.setdefault("year", m[0])
+        elif what in ("year", "part"):
+            found.setdefault(what, m[0])
         elif what not in ("size", "junk", "movie"):
             found.setdefault(what, value)
-        found["groups"] += what not in ("junk", "movie", "short")
-        if what in ("se", "episode") and "episode_title" not in found:
+        found["groups"] += what not in ("junk", "movie", "short", "part")
+        after = what == "part" and n and marks[n - 1][1] in ("se", "episode")  # "S01E05 Part 01 The Wedding"
+        if (what in ("se", "episode") or after) and "episode_title" not in found:
             end = next((k for k in range(n + 1, len(marks)) if marks[k][1] != "junk"), len(marks))
             while end > n + 1 and not gap(end):
                 end -= 1
             name = text[m.end():marks[end][0].start() if end < len(marks) else len(text)].strip(" -:&'")
+            if end == len(marks):  # "Part 2 1": "1080p" was cut off
+                name = re.sub(r"(part ?\d+) \d$", r"\1", name, flags=re.I)
             if name != title and re.search(r"[^\W\d_]{2}", name) and not _GROUPS.match(name) and len(name.split()) <= 12:
                 found["episode_title"] = name
     if "uhd" in found:  # "UHD BluRay 1080p" is 1080p
         found.setdefault("quality", found["uhd"])
+    for part in parts:
+        if part.lower() not in f"{found['title']} {found.get('episode_title')}".lower():
+            found.setdefault("part", part)
     return found
 
 
@@ -301,8 +324,8 @@ def _from_caption(caption, name):
         same = len(words & own) / len(words) if words else 0
         end, whole = _squash(details["title"]), _squash(name["title"])
         same = max(same, whole.endswith(end) and len(end) > max(3, len(whole) * 0.3))  # without the uploader's tag
-        score = same * 10 + details["groups"]
-        if (same >= 0.5 or not words or (name["groups"] == 0 and (named or details["groups"] >= 2))) and score > best_score:
+        score = same * 10 + details["groups"] + ("part" in details)
+        if (same >= 0.5 or not words or (name["groups"] == 0 and (named or details["groups"] >= 2 or details.get("part", 0) == name.get("part")))) and score > best_score:
             best, best_score = details, score
     return best, more
 
@@ -352,6 +375,9 @@ def read_details(file_name, caption="", info=None, heard=None):
     if len(seasons) > 1 and not episode:
         d["season"] = "-".join(s.zfill(2) for s in seasons)
         d["se"] = "S" + d["season"].replace("-", "-S")
+    part = re.findall(r"\d+", first("part") or "")  # "Dune Part 2" says it already, but "Dune Part 2 2024 part002" is a split file
+    if part and (part[0][0] == "0" or not re.search(rf"\bpart ?-? ?0?{int(part[0])}\b", f"{d['title']} {d['episode_title']}", re.I)):
+        d["se"] = f"{d['se']} Part {'-'.join(n[-2:].zfill(2) for n in part)}".strip()
     languages, subtitles = longest("languages"), longest("subtitles")
     codec, channels = first("codecs"), first("channels")
 
@@ -457,7 +483,7 @@ def add_tag(file_name, tag):
 
 
 # What stays in a name that is too long. Then comes the tag, and then the other details, the most important first.
-_MUST = ("title", "year", "se", "season", "episode", "quality")
+_MUST = ("title", "year", "se", "season", "episode", "part", "quality")
 _EXTRAS = ("languages", "source", "platform", "edition", "pack", "video", "dub", "audio_type", "codec", "audio", "subs", "words")
 
 _WORD = r"(?:[^\W_]|[\u0900-\u0eff])+"  # \w leaves out the vowel signs of Indian letters
@@ -478,7 +504,7 @@ def _parts(base):
     name = base[front:].replace("_", " ")
     # A name that has only dots would look like one link: "Search.WWW.S01E08"
     found = _read(clean_name((name if " " in name.strip() else name.replace(".", " ")) + ".mkv")[0])
-    words = re.findall(_WORD, found["title"])
+    words = re.findall(_WORD, re.sub(r" part \d+$", "", found["title"], flags=re.I))  # "Part 2" stays when the title gets shorter
     title = re.compile(r"[\W_]*".join(words), re.I).search(base, front) if words else None
     parts, seen = [[title.start(), title.end(), "title"]] if title else [], set()
     for m in _SCAN.finditer(text):
