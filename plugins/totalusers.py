@@ -16,7 +16,7 @@ botid = token.split(':')[0]
 def stats_text():
     botdata(int(botid))
     data = find_one(int(botid))
-    return f"<b>⚡️ Total User :</b> {total_user()}\n\n<b>⚡️ Total Renamed File :</b> {data['total_rename']}\n<b>⚡ Total Size Renamed :</b> {humanbytes(int(data['total_size']))}"
+    return f"<b>⚡️ Total User :</b> {total_user()}\n\n<b>⚡️ Total Renamed File :</b> {data['total_rename']}\n<b>⚡ Total Size Renamed :</b> {humanbytes(int(data['total_size'])) or '0 B'}"
 
 
 @Client.on_message(filters.private & filters.user(ADMINS)  & filters.command(["users"]))

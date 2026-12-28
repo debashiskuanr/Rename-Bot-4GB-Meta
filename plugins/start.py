@@ -155,12 +155,12 @@ Flood Control Is Active So Please Wait For {ltime}</b>
         if remain < int(file.file_size):
             await message.reply_text(
                 f"""
-100% Of Daily {humanbytes(limit)} Data Quota Exhausted.
+Your Daily Limit Of {humanbytes(limit) or '0 B'} Is Not Enough For This File.
 
 <b>File Size Detected :</b> {humanbytes(file.file_size)}
-<b>Used Daily Limit :</b> {humanbytes(used)}
+<b>Used Daily Limit :</b> {humanbytes(used) or '0 B'}
 
-You Have Only <b>{humanbytes(remain)}</b> Left On Your Account.
+You Have Only <b>{humanbytes(max(0, remain)) or '0 B'}</b> Left On Your Account.
 
 If You Want To Rename Large File Upgrade Your Plan
                 """,

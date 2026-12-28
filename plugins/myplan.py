@@ -12,16 +12,16 @@ def plan_page(person):
     ended = end_plan(person.id)
     new_day(person.id)
     _newus = find_one(person.id)
-    used = _newus["used_limit"]
-    limit = _newus["uploadlimit"]
-    remain = int(limit) - int(used)
+    used = int(_newus["used_limit"])
+    limit = int(_newus["uploadlimit"])
+    limit, used, remain = (humanbytes(size) or "0 B" for size in (limit, used, max(0, limit - used)))
     user = _newus["usertype"]
     ends = _newus["prexdate"]
     if ends == None:
-        text = f"<b>User ID :</b> <code>{person.id}</code> \n<b>Name :</b> {person.mention} \n\n<b>🏷 Plan :</b> {user} \n\n✓ Upload 2GB Files \n✓ Daily Upload : {humanbytes(limit)} \n✓ Today Used : {humanbytes(used)} \n✓ Remain : {humanbytes(remain)} \n✓ Timeout : 2 Minutes \n✓ Parallel process : Unlimited \n✓ Time Gap : Yes \n\n<b>Validity :</b> Lifetime"
+        text = f"<b>User ID :</b> <code>{person.id}</code> \n<b>Name :</b> {person.mention} \n\n<b>🏷 Plan :</b> {user} \n\n✓ Upload 2GB Files \n✓ Daily Upload : {limit} \n✓ Today Used : {used} \n✓ Remain : {remain} \n✓ Timeout : 2 Minutes \n✓ Parallel process : Unlimited \n✓ Time Gap : Yes \n\n<b>Validity :</b> Lifetime"
     else:
         normal_date = datetime.fromtimestamp(ends).strftime('%Y-%m-%d')
-        text = f"<b>User ID :</b> <code>{person.id}</code> \n<b>Name :</b> {person.mention} \n\n<b>🏷 Plan :</b> {user} \n\n✓ High Priority \n✓ Upload 4GB Files \n✓ Daily Upload : {humanbytes(limit)} \n✓ Today Used : {humanbytes(used)} \n✓ Remain : {humanbytes(remain)} \n✓ Timeout : 0 Second \n✓ Parallel process : Unlimited \n✓ Time Gap : Yes \n\n<b>Your Plan Ends On :</b> {normal_date}"
+        text = f"<b>User ID :</b> <code>{person.id}</code> \n<b>Name :</b> {person.mention} \n\n<b>🏷 Plan :</b> {user} \n\n✓ High Priority \n✓ Upload 4GB Files \n✓ Daily Upload : {limit} \n✓ Today Used : {used} \n✓ Remain : {remain} \n✓ Timeout : 0 Second \n✓ Parallel process : Unlimited \n✓ Time Gap : Yes \n\n<b>Your Plan Ends On :</b> {normal_date}"
     if ended:
         text = PLAN_ENDED.format(ended) + "\n\n" + text
 
