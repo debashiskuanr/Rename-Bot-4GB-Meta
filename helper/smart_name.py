@@ -172,6 +172,8 @@ def _read(text):
         return marks[n - 1][1] not in ("se", "episode", "season", "junk") or (n + 1 < len(marks) and not gap(n + 1))
 
     marks = [mark for n, mark in enumerate(marks) if mark[1] != "print" or is_print(n)]
+    marks = [mark for n, mark in enumerate(marks) if mark[0][0].lower() != "bangla" or not gap(n)
+             or gap(n + 1) or n + 1 == len(marks) or marks[n + 1][1] != "year"]  # "Bhooth Bangla 2026" is a title
 
     def in_title(n):  # a year that belongs to the title: "1917 2019", "Scam 1992 The Harshad Mehta Story S01E01"
         if n + 1 < len(marks) and marks[n + 1][1] == "year" and not gap(n + 1):
