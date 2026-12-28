@@ -21,12 +21,14 @@ FIELDS = {
 }
 
 _LANGUAGES = {  # name: (whole words, short forms that only count after the title)
-    "Hindi": ("hindi", "hin|hind"), "English": ("english", "eng|englis|engl|englsih"), "Tamil": ("tamil", "tam"),
-    "Telugu": ("telugu", "tel"), "Malayalam": ("malayalam", "mal"), "Kannada": ("kannada", "kan"),
-    "Bengali": ("bengali|bangla", "ben"), "Marathi": ("marathi", "mar"), "Punjabi": ("punjabi", "pun"),
-    "Gujarati": ("gujarati|gujrati", "guj"), "Odia": ("odia|oriya", "ori"), "Urdu": ("urdu", "urd"),
+    "Hindi": ("hindi|hndi", "hin|hind|hnd"), "English": ("english|engish", "eng|englis|engl|englsih|englh"), "Tamil": ("tamil", "tam"),
+    "Telugu": ("telugu|telegu|telgu", "tel"), "Kannada": ("kannada", "kan"),
+    "Malayalam": ("malayalam|malayalm|malyalam|malaylam|malaylm|malylm|mlylm|mlym|mylm", "mal"),
+    "Bengali": ("bengali|bangla|bangali", "ben"), "Marathi": ("marathi", "mar"), "Punjabi": ("punjabi|panjabi", "pun"),
+    "Gujarati": ("gujarati|gujrati|gujurati", "guj"), "Odia": ("odia|oriya", "ori"), "Urdu": ("urdu", "urd"),
     "Bhojpuri": ("bhojpuri", "bho"), "Assamese": ("assamese", "asm"), "Nepali": ("nepali", "nep"),
-    "Korean": ("korean", "kor"), "Japanese": ("japanese", "jap|jpn"), "Chinese": ("chinese|mandarin", "chi|zho"),
+    "Korean": ("korean|koraean", "kor"), "Japanese": ("japanese|japnese", "jap|jpn"),
+    "Chinese": ("chinese|mandarin|mandrine", "chi|zho"),
     "Spanish": ("spanish", "spa"), "French": ("french", "fre|fra"), "German": ("german", "ger|deu"),
     "Italian": ("italian", "ita"), "Russian": ("russian", "rus"), "Arabic": ("arabic", "ara"),
     "Portuguese": ("portuguese", "por"), "Turkish": ("turkish", "tur"), "Thai": ("thai", "tha"),
@@ -87,6 +89,7 @@ _RULES = [
     ("platform", None, rf"(?:{_BEFORE_WEB})(?= web)"),
     *(("languages", name, words) for name, (words, _) in _LANGUAGES.items()),
     *(("short", name, words) for name, (_, words) in _LANGUAGES.items()),
+    *(("cut", name, "|".join(name[:k] for k in range(4, len(name)))) for name in _LANGUAGES if len(name) > 4),  # see is_cut()
     ("movie", "", r"full (?:hd )?movies?"),
     ("junk", "", r"org(?:inal)?|original|audio|hq|hd|proper|movies?|(?:hot )?(?:web ?)?series|"
                  r"south|hollywood|bollywood|new|esu?|msu?|x2?|[a-z]"),
@@ -184,6 +187,15 @@ def _read(text):
         # "De Dhakka Part 01 1080p": written by new_name() for a film without a year
         return number[0] == "0" and not gap(n + 1)
 
+    def is_cut(n):  # Telegram cut "1080p Hindi Telu" off there, but not "The One With Russ 1080p" and "S01E02 Japan"
+        k = n
+        while k and not gap(k) and marks[k - 1][1] == "junk":
+            k -= 1
+        return (k and not gap(k) and marks[k - 1][1] not in ("se", "episode", "season", "cut")
+                and not gap(n + 1) and (n + 1 == len(marks) or marks[n + 1][1] != "cut"))  # "Mala Sinha" is a name
+
+    marks = [mark for n, mark in enumerate(marks) if mark[1] != "cut" or is_cut(n)]
+    marks = [(m, "languages" if what == "cut" else what, value) for m, what, value in marks]
     marks = [mark for n, mark in enumerate(marks) if mark[1] != "part" or not gap(n) or gap(n + 1) or n + 1 == len(marks)
              or marks[n + 1][1] != "year" or re.search(r"\d{3}", mark[0][0])]  # "Dune Part 2 2024" is a title
     parts = [m[0] for m, what, _ in marks if what == "part"]
@@ -512,7 +524,7 @@ def _parts(base):
         if title and m.start() < title.end() and m.end() > title.start():
             continue
         what = {"uhd": "quality", "channels": "audio"}.get(what, what)
-        if what == "short" and value in found["languages"]:
+        if what in ("short", "cut") and value in found["languages"]:
             what = "languages"
         if what == "print" and value == found.get("print") and not found.get("source"):
             what = "source"
