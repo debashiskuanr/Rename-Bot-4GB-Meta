@@ -77,7 +77,7 @@ _RULES = [
     ("audio", None, r"(?:ddpa?|dd\+|dd|e-?ac-?3|ac-?3|(?:he-?)?aac|dts(?:[ -]?hd)?(?: ?ma)?|truehd|flac|opus)"
                     r"(?: ?[1-7](?:[ .][01])?)?(?: atmos)?"),
     ("audio", None, "[268]ch"), ("channels", None, r"[257][ .][01]"),
-    ("subs", None, rf"(?:(?:{_ANY_LANGUAGE})[ -]?|(?:{_ANY_SHORT})[ -])(?:subs?|subtitles?|subbed)"),
+    ("subs", None, rf"(?:{_ANY_LANGUAGE}|{_ANY_SHORT})[ -]?(?:subs?|subtitles?|subbed)"),  # "PerSub"
     ("subs", "ESub", "e ?-?subs?|esubt?|subs?|subtitles?|subbed"), ("subs", "MSub", "m(?:ulti)? ?-?subs?"),
     ("dub", "Studio Dub", "studio ?-?dub(?:bed)?"), ("dub", "Fan Dub", "fan ?-?dub(?:bed)?"), ("dub", "HQ Dub", "hq ?-?dub(?:bed)?"),
     ("dub", "Dubbed", "dub(?:bed)?"), ("audio_type", "Dual Audio", "dual(?: ?-?audio)?"),
@@ -251,7 +251,7 @@ def _read(text):
             if value not in found["video"]:
                 found["video"].append(value)
         elif what == "subs" and value is None:  # "English Subs", but "Hindi ESub" is Hindi sound with English subtitles
-            language = next(k for k, (words, short) in _LANGUAGES.items() if re.match(rf"{words}|(?:{short})[ -]", m[0], re.I))
+            language = next(k for k, (words, short) in _LANGUAGES.items() if re.match(rf"(?:{words}|{short})[ -]?sub", m[0], re.I))
             found["subtitles"].append(language)
             found.setdefault("subs", _subs([language]))
         elif what in ("audio", "channels"):
