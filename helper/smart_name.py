@@ -124,10 +124,27 @@ def _squash(text):
     return re.sub(r"[\W_]+", "", text.lower())
 
 
+def _add_p(text):
+    """"Dark 2019 720" -> "Dark 2019 720p", but not "Gintama 360": a detail has to stand before the number."""
+    m = re.search(r"(?<!episode)(?<!ep)(?<!\be) (360|480|540|576|720|1080|1440|2160)( p)?(?![^\W_])", text, re.I)
+    if not m or re.search(r"\d{3,4}p\b", text, re.I):
+        return text
+    kind = lambda mark: _RULES[int(mark.lastgroup[1:])][0]
+    rest = text[m.end():].strip()
+    after = _SCAN.match(rest)
+    if m[2] or (any(kind(mark) not in _WEAK | {"size"} for mark in _SCAN.finditer(text[:m.start()]))
+                and (not rest or after and kind(after) not in ("junk", "year"))):
+        return f"{text[:m.start()]} {m[1]}p{text[m.end():]}"
+    return text
+
+
 def _read(text):
     """The details written in one name. Lists for the ones that can be there more than once."""
     found = {"languages": [], "video": [], "subtitles": [], "groups": 0, "tagged": bool(_TAGS.match(text))}
     text = re.sub(r"\b(s\d\de\d\d|(?:19|20)\d\d)(?=\d{3,4}p\b)", r"\1 ", text, flags=re.I)  # "2015720p"
+    # "2018Tamil", "2020S01E02", but not "The 1970s", "1920x1080", "2010bit" and "2000MB"
+    text = re.sub(r"(?<![^\W_])((?:19[2-9]|20[0-4])\d)(?=[^\W\d_])(?!(?:p|s|bit|[kmg]b(?:ps)?|x(?!26\d)\d+)(?![^\W_]))", r"\1 ", text, flags=re.I)
+    text = _add_p(text)
     text = re.sub(r"^(?:tg|telegram)\s+(?=\S+ \S)", "", _TAGS.sub("", text), flags=re.I)
     text = re.sub(r"^0\d{3} (\d{3,4}p) (.+)", r"\2 \1", text)  # "0901 480p Mumbaikar": the date in front
     text = re.sub(r"\s+", " ", re.sub(r"[\[\](){}【】|,;~\"“”]+|\s[-+:]+(?=\s)|\s\+", " ", text)).strip(" -:")
