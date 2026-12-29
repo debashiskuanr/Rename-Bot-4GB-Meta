@@ -144,7 +144,7 @@ async def clean_metadata(src, dst, title, tag_text="", info=None):
                                   "-frames:v", "1", "-update", "1", picture])
         if code == 0:
             cmd += ["-attach", picture]
-            kept.append({"type": "attachment", "language": None, "filename": name, "mimetype": f"image/{kind}", "tags": {}})
+            kept.append({"type": "attachment", "codec": None, "language": None, "filename": name, "mimetype": f"image/{kind}", "tags": {}})
             pictures.append(picture)
         else:
             log.warning("The cover of %s could not be kept: %s", src, err.decode(errors="ignore")[-300:])
