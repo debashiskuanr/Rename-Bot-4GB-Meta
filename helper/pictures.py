@@ -16,6 +16,7 @@ THUMB_SIDE = 320            # Telegram's limits for a thumbnail
 THUMB_BYTES = 200 * 1024
 POSTER_BYTES = 20 * 1024 ** 2  # a larger picture from the internet is not a poster
 POSTER_SIDE = 2560
+FRAME_GOOD = 25             # brightness and contrast (0-255) that a frame should have
 WM_MAX_LENGTH = 40          # characters in each line
 WM_MAX_LINES = 3
 
@@ -49,6 +50,7 @@ def picture_settings(user):
 async def prepare_pictures(client, media, path, s, folder, own_photo_client=None, poster=None):
     """Returns (thumbnail, cover) for an upload. Both can be None; only videos can be sent with a cover.
     Uses the first picture that works: the poster (a link), the user's photo (if chosen), the video's cover, the file's thumbnail, a frame.
+    With s["old"] = False the old cover and thumbnail are never used.
     media: the Telegram file, path: the downloaded one, s: picture_settings(), folder: where the pictures are saved.
     own_photo_client: the bot, when another account reads the file (a file ID only works for the account that got it)."""
     cover, thumbs = getattr(media, "video_cover", None), getattr(media, "thumbs", None)
@@ -57,7 +59,8 @@ async def prepare_pictures(client, media, path, s, folder, own_photo_client=None
         "cover": (client, cover and cover.file_id),
         "thumbnail": (client, thumbs and thumbs[0].file_id),
     }
-    for name in (["poster"] if poster else []) + (["own_photo"] if s["mine"] else []) + ["cover", "thumbnail", "frame"]:
+    for name in (["poster"] if poster else []) + (["own_photo"] if s["mine"] else []) \
+            + (["cover", "thumbnail"] if s.get("old", True) else []) + ["frame"]:
         target = os.path.join(folder, f"{name}.jpg")
         try:
             if name == "frame":
@@ -116,17 +119,32 @@ def _save_thumbnail(img, path):
 
 
 async def _grab_frame(video_path, out_path):
-    """A frame from about 15% into the video (skips intros/black frames), or None if the file is not a video."""
+    """A frame of the video that is not dark or empty, or None if the file is not a video. The first try is about 15% into it."""
     info = await probe(video_path)
     if not any(stream["type"] == "video" for stream in info["streams"]):
         return None
-    seek = max(1, int(info["duration"] * 0.15)) if info["duration"] else 5
-    code, _, _ = await run([
-        "ffmpeg", "-y", "-v", "error", "-ss", str(seek), "-i", video_path,
-        "-vf", "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease,thumbnail",
-        "-frames:v", "1", "-q:v", "2", out_path
-    ], timeout=180)
-    return out_path if code == 0 and os.path.exists(out_path) else None
+    best = None
+    for part in (0.15, 0.3, 0.45, 0.6) if info["duration"] else (0,):
+        seek = max(1, int(info["duration"] * part)) if info["duration"] else 5
+        frame = f"{out_path}.{seek}.jpg"
+        code, _, _ = await run([
+            "ffmpeg", "-y", "-v", "error", "-ss", str(seek), "-i", video_path,
+            "-vf", "scale='min(1280,iw)':'min(1280,ih)':force_original_aspect_ratio=decrease,thumbnail",
+            "-frames:v", "1", "-q:v", "2", frame
+        ], timeout=180)
+        if code != 0 or not os.path.exists(frame):
+            continue
+        with Image.open(frame) as img:
+            gray = ImageStat.Stat(img.convert("L"))
+        good = min(gray.mean[0], gray.stddev[0])  # dark, or one flat color
+        if not best or good > best[0]:
+            best = good, frame
+        if good >= FRAME_GOOD:
+            break
+    if not best:
+        return None
+    os.replace(best[1], out_path)
+    return out_path
 
 
 # ------------------------------------------------------------------ watermark

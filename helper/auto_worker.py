@@ -663,8 +663,8 @@ async def _process(job, workdir, helper=None):
 
     # 5. Thumbnail and cover, with the owner's settings and watermark
     pictures = picture_settings(owner)
-    if pipe.get("library"):  # Mass Renamer: the poster with the watermark in a free place, and the clean one as the cover
-        pictures.update(mine=False, wm_place="auto", wm_cover=False)
+    if pipe.get("library"):  # Mass Renamer: the poster (or a frame) with the watermark in a free place, and clean as the cover
+        pictures.update(mine=False, old=False, wm_place="auto", wm_cover=False)
     thumb, cover = await prepare_pictures(client, media, final_path, pictures, workdir, _bot, job.get("poster"))
 
     # 6. Caption
