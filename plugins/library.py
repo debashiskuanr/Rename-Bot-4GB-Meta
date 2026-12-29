@@ -20,7 +20,7 @@ _search = {}  # user ID -> the words of their last search
 
 async def library_page():
     if not library.ready():
-        return ("<b>📚 Library</b>\n\nI copy a prepared list of files into one new channel, from A to Z and with clean captions.\n\n"
+        return ("<b>📚 Library</b>\n\nI copy a prepared list of files into one new channel, in order and with clean captions.\n\n"
                 "First I need the list."), keyboard([("📥 Send the list", "lib:list")], [("🔙 Admin", "admin")])
     n, on, dest = await asyncio.to_thread(library.numbers), library.setting("on"), library.setting("dest_title")
     left = n["total"] - n["done"] - n["failed"]
