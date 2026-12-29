@@ -8,8 +8,7 @@ Telegram numbers a channel's posts 1, 2, 3 ... so a source is read by number, fr
 ("last_msg_id") to the newest one. A new post only wakes the reader. That keeps the order of the channel, and also
 finds the posts made while the bot was offline or the pipeline was off. The queue survives restarts.
 
-Helper bots and accounts (helper/helpers.py) take files of the Library from the same queue, each one its own file.
-Premium accounts do the files that are too big for bots, the bots do all others.
+Files of the Mass Renamer (helper/mass_renamer) wait in the same queue. Its helpers call _process_safely() for them.
 
 "Pipeline" is the name in the code for one Auto Rename job of a user; "job" is one file in the queue.
 """
@@ -48,7 +47,6 @@ READ_SIZE = 100                           # posts read from a source at once
 SETTLE = 2                                # seconds to wait for more posts that come in together
 LOOK_EVERY = 300                          # seconds between looks for posts that Telegram did not announce
 LONG_WAIT = 60                            # a helper bot gives its file back when Telegram asks for a longer wait
-RIGHTS_EVERY = 300                        # seconds between looks whether a helper bot got its missing rights
 FILE_MEMORY = 100 * 1024 ** 2              # what one file needs at most (measured: about 60 MB)
 FREE_MEMORY = 200 * 1024 ** 2              # always left for the rest of the server
 BUSY_PROCESSOR = 90                       # percent; then no other file starts
@@ -61,7 +59,6 @@ _user: Client = None
 _wake = asyncio.Event()     # there is a file to rename
 _posted = asyncio.Event()   # there is something to read in a source channel
 _tasks = []
-_helpers = {}   # Telegram ID -> {"client", "task", "on", "state": what it does, "files", "bytes": done since the start}
 _running = {}   # job number -> {"job", "cancel", "need": bytes on the disk}, the files being renamed now
 _pipes = []     # all pipelines, on or off
 _first = {}     # source chat id -> first new post seen, for pipelines that start with it
@@ -231,7 +228,7 @@ def _pipe(pid):
 async def read_source(pid):
     """Put the posts after the last read one in the queue, in the order of the channel."""
     p = _pipe(pid)
-    if not p or p.get("library"):  # helper/library.py fills its queue
+    if not p or p.get("library"):  # Mass Renamer: it fills its own queue
         return
     source, last = p["source_id"], p["last_msg_id"]
     if last is None:
@@ -419,7 +416,6 @@ async def _run():
             if not reader:
                 if _user:
                     await _warm_peers(_user)
-                    add_helper(_user)  # the Library's files over 2 GB
                 reader = asyncio.create_task(_read_loop(), name="auto-reader")
                 _tasks.append(reader)
                 log.info("Auto worker started")
@@ -458,83 +454,6 @@ async def _work():
             await _sleep_or_wake(15)
             continue
         await asyncio.sleep(await _process_safely(job) or 0)
-
-
-def add_helper(client, on=True):
-    entry = _helpers[client.me.id] = {"client": client, "on": on, "state": "ready", "files": 0, "bytes": 0}
-    entry["task"] = asyncio.create_task(_help(client, entry), name=f"helper-{client.name}")
-
-
-async def remove_helper(uid):
-    """Stop this helper now. Its file goes back in the queue."""
-    entry = _helpers.pop(uid, None)
-    if not entry:
-        return
-    jobs = [e["job"] for e in _running.values() if e["helper"] is entry["client"]]
-    entry["task"].cancel()
-    await asyncio.gather(entry["task"], return_exceptions=True)
-    for job in jobs:
-        if (await qdb.get_job(job["jid"]))["status"] == "running":  # not finished in the last moment
-            await qdb.requeue(job["_id"])
-    wake()
-
-
-def big_helper():
-    """Is there a helper that can upload files that are too big for bots?"""
-    return any(e["on"] and e["client"].me.is_premium for e in _helpers.values())
-
-
-def _helper_name(client):
-    return f"@{client.me.username}" if client.me.username else client.me.first_name
-
-
-async def _claim_for(client):
-    if client.me.is_premium:  # only the files that no bot can take
-        return await qdb.claim_library(_helper_name(client), PREMIUM_UPLOAD_LIMIT, BOT_UPLOAD_LIMIT + 1)
-    return await qdb.claim_library(_helper_name(client), BOT_UPLOAD_LIMIT)
-
-
-async def _help(client, entry):
-    """The work of one helper."""
-    allowed, told = None, False  # allowed: the Library job it has the rights for
-    while _helpers.get(client.me.id) is entry:  # before Python 3.12, wait_for() can swallow the cancelling
-        try:
-            pipe = next((p for p in _pipes if p.get("library") and p["enabled"]), None)
-            if not entry["on"] or not pipe or await qdb.is_paused():
-                entry["state"] = "paused" if not entry["on"] else "nothing to do"
-                await _sleep_or_wake(5)
-                continue
-            if allowed != pipe["pid"]:
-                if not client.me.is_bot:
-                    await _warm_peers(client)
-                missing = await missing_rights({**pipe, "client": "bot"}, client)
-                if missing:
-                    entry["state"] = "needs rights: " + ", ".join(missing)
-                    if not told:
-                        await tell(pipe["owner_id"], f"⏸ <b>Helper {esc(_helper_name(client))} waits</b>\n\n<b>It needs:</b>\n"
-                                   + "\n".join(f"• {esc(m)}" for m in missing) + "\n\nIt starts by itself when it has them.")
-                    told = True
-                    await asyncio.sleep(RIGHTS_EVERY)
-                    continue
-                allowed, told = pipe["pid"], False
-            async with _starting:
-                full = await _server_full()
-                job = None if full else await _claim_for(client)
-            if not job:
-                entry["state"] = f"waits, the server's {full} is in use" if full else "nothing to do"
-                await _sleep_or_wake(15)
-                continue
-            entry["state"] = "working"
-            pause = await _process_safely(job, client)
-            if pause is None:  # an error: maybe the bot lost its rights
-                allowed, entry["state"] = None, "waits 1 min after an error"
-                await asyncio.sleep(60)  # a bot with a fault must not take one file after the other and fail them all
-            elif pause:
-                entry["state"] = f"waits {pause // 60 + 1} min, Telegram or the full disk asks for it"
-                await asyncio.sleep(pause)
-        except Exception:
-            log.exception("The helper %s had an error and starts again", client.name)
-            await asyncio.sleep(10)
 
 
 async def _sleep_or_wake(seconds):
@@ -742,7 +661,7 @@ async def _process(job, workdir, helper=None):
 
     # 5. Thumbnail and cover, with the owner's settings and watermark
     pictures = picture_settings(owner)
-    if pipe.get("library"):  # the poster with the watermark in a free place, and the clean one as the cover
+    if pipe.get("library"):  # Mass Renamer: the poster with the watermark in a free place, and the clean one as the cover
         pictures.update(mine=False, wm_place="auto", wm_cover=False)
     thumb, cover = await prepare_pictures(client, media, final_path, pictures, workdir, _bot, job.get("poster"))
 
@@ -781,9 +700,6 @@ async def _process(job, workdir, helper=None):
         raise RuntimeError("Upload failed")
     await qdb.finish(job["_id"], sent.id, new_filename, warning)
     count_rename(size)
-    if helper and helper.me.id in _helpers:
-        _helpers[helper.me.id]["files"] += 1
-        _helpers[helper.me.id]["bytes"] += size
     log.info("Job #%s done -> %s", job["jid"], new_filename)
     if warning:
         await tell(pipe["owner_id"], f"⚠️ <b>Renamed, but its old metadata could not be removed</b> · Auto Rename #{pipe['pid']}\n\n"

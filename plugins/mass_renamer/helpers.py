@@ -1,6 +1,6 @@
 # plugins/helpers.py
-"""Helpers: the page to add, pause and remove helper bots and premium accounts (Admin Panel -> Helpers).
-The work is done in helper/helpers.py."""
+"""Helpers: the page to add, pause and remove helper bots and premium accounts (Admin Panel -> Mass Renamer -> Helpers).
+The work is done in helper/mass_renamer/helpers.py."""
 import asyncio
 import shutil
 
@@ -8,7 +8,7 @@ import psutil
 from pyrogram import Client, filters
 
 from config import ADMINS
-from helper import auto_worker, helpers
+from helper.mass_renamer import helpers, worker
 from helper.menus import ask, esc, keyboard, show
 from helper.progress import humanbytes
 
@@ -23,28 +23,28 @@ ASK = {
 
 async def helpers_page():
     docs = await helpers.saved()
-    own = [{"_id": uid, "name": f"{auto_worker._helper_name(e['client'])} (from the settings)", "bot": False, "on": True,
-            "premium": e["client"].me.is_premium} for uid, e in auto_worker._helpers.items() if uid in helpers._taken]
-    text = ("<b>🤖 Helpers</b>\n\nThe main bot is the manager and gives out the Library files. "
+    own = [{"_id": uid, "name": f"{worker.name_of(e['client'])} (from the settings)", "bot": False, "on": True,
+            "premium": e["client"].me.is_premium} for uid, e in worker.workers.items() if uid in helpers._taken]
+    text = ("<b>🤖 Helpers</b>\n\nThe main bot is the manager and gives out the files. "
             "The helpers download and upload them, all at the same time.\n")
     disk, memory = shutil.disk_usage("."), psutil.virtual_memory()
     text += (f"\n🖥 <b>Server:</b> {humanbytes(disk.free)} of {humanbytes(disk.total)} storage free, "
              f"{humanbytes(memory.available)} of {humanbytes(memory.total)} memory free, "
              f"processor {await asyncio.to_thread(psutil.cpu_percent, 0.5):.0f}% busy\n")
     for doc in own + docs:
-        entry = auto_worker._helpers.get(doc["_id"], {"files": 0, "bytes": 0})
+        entry = worker.workers.get(doc["_id"], {"files": 0, "bytes": 0})
         text += (f"\n{'🤖' if doc['bot'] else '💎' if doc['premium'] else '👤'} <b>{esc(doc['name'])}</b>: "
                  f"{entry['files']:,} files, {humanbytes(entry['bytes']) or '0 B'} since the start\n"
                  f"   {esc(helpers.doing(doc['_id'], doc['on']))}\n")
     if not any(doc["bot"] for doc in docs):
-        text += "\n⚠️ Add at least one bot. Until then no Library file up to 2 GB is renamed.\n"
-    if not auto_worker.big_helper():
+        text += "\n⚠️ Add at least one bot. Until then no file up to 2 GB is renamed.\n"
+    if not worker.big_helper():
         text += "\n⚠️ Files over 2 GB wait until you add an account with Premium.\n"
     return text[:4000], keyboard(
         *[[(f"{'⏸ Pause' if d['on'] else '▶️ Start'} {d['name'][:25]}", f"hl:{'off' if d['on'] else 'on'}:{d['_id']}"),
            ("🗑 Remove", f"hl:ask:{d['_id']}")] for d in docs],
         [("➕ Add a bot", "hl:add:bot"), ("➕ Add an account", "hl:add:user")],
-        [("🔄 Refresh", "hl"), ("🔙 Admin", "admin")],
+        [("🔄 Refresh", "hl"), ("🔙 Back", "lib")],
     )
 
 

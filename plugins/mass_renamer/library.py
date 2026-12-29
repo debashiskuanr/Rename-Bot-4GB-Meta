@@ -1,13 +1,13 @@
 # plugins/library.py
-"""Library: the pages for copying a prepared list of files into one new channel (Admin Panel -> Library).
-The work is done in helper/library.py."""
+"""Mass Renamer: the pages for copying a prepared list of files into one new channel (Admin Panel -> Mass Renamer).
+The work is done in helper/mass_renamer/library.py."""
 import asyncio
 import os
 
 from pyrogram import Client, filters
 
 from config import ADMINS
-from helper import auto_worker, library
+from helper.mass_renamer import library, worker
 from helper import queue_db as qdb
 from helper.menus import ask, esc, keyboard, show
 from helper.progress import humanbytes
@@ -20,12 +20,12 @@ _search = {}  # user ID -> the words of their last search
 
 async def library_page():
     if not library.ready():
-        return ("<b>📚 Library</b>\n\nI copy a prepared list of files into one new channel, in order and with clean captions.\n\n"
-                "First I need the list."), keyboard([("📥 Send the list", "lib:list")], [("🔙 Admin", "admin")])
+        return ("<b>🚚 Mass Renamer</b>\n\nI copy a prepared list of files into one new channel, in order and with clean captions.\n\n"
+                "First I need the list."), keyboard([("📥 Send the list", "lib:list"), ("🤖 Helpers", "hl")], [("🔙 Admin", "admin")])
     n, on, dest = await asyncio.to_thread(library.numbers), library.setting("on"), library.setting("dest_title")
     left = n["total"] - n["done"] - n["failed"]
     days = left * library.PAUSE / 86400
-    text = (f"<b>📚 Library</b>\n\n<b>{'▶️ Copying' if on else '✅ Finished' if not left else '⏸ Stopped'}</b>\n\n"
+    text = (f"<b>🚚 Mass Renamer</b>\n\n<b>{'▶️ Copying' if on else '✅ Finished' if not left else '⏸ Stopped'}</b>\n\n"
             f"<b>New channel:</b> {esc(dest) if dest else 'not set'}\n"
             f"<b>Copied:</b> {n['done']:,} of {n['total']:,}\n")
     if n["failed"]:
@@ -38,11 +38,11 @@ async def library_page():
         pid = library.setting("pid")
         done = (await qdb.counts(pid=pid))["done"] if pid else 0
         text += f"<b>Really renamed:</b> {done:,} of {n['chosen']:,} chosen files\n"
-        if not any(e["on"] for e in auto_worker._helpers.values()):
-            text += "\n⚠️ The chosen files wait for a helper. Add one in Admin Panel → 🤖 Helpers.\n"
+        if not any(e["on"] for e in worker.workers.values()):
+            text += "\n⚠️ The chosen files wait for a helper. Add one in 🤖 Helpers.\n"
     return text, keyboard(
         [("⏸ Stop", "lib:off") if on else ("▶️ Start", "lib:on")] * bool(left) + [("🔄 Refresh", "lib")],
-        [("✏️ Choose files to rename", "lib:find")],
+        [("✏️ Choose files to rename", "lib:find"), ("🤖 Helpers", "hl")],
         [("🔁 Try the failed again", "lib:again")] if n["failed"] else [],
         [("📤 New channel", "lib:dest")] if not n["done"] else [],
         [("🔙 Admin", "admin")],
@@ -67,7 +67,7 @@ async def ask_list(bot, query):
             library.install(path)
         except ValueError as e:
             os.remove(path)
-            return f"❌ {esc(e)}", keyboard([("📚 Library", "lib")])
+            return f"❌ {esc(e)}", keyboard([("🚚 Mass Renamer", "lib")])
         text, buttons = await library_page()
         return f"✅ Saved\n\n{text}", buttons
 
@@ -121,7 +121,7 @@ async def found_page(uid, start=0):
     words = _search.get(uid, "")
     films = await asyncio.to_thread(library.find, words)
     if not films:
-        return f"Nothing found for “{esc(words)}”.", keyboard([("🔎 Search again", "lib:find"), ("🔙 Library", "lib")])
+        return f"Nothing found for “{esc(words)}”.", keyboard([("🔎 Search again", "lib:find"), ("🔙 Back", "lib")])
     shown = films[start:start + ON_PAGE]
     lines = "\n".join(f"{'✅' if f['chosen'] == f['files'] else '☑️' if f['chosen'] else '•'} <b>{esc(f['title'])}</b>"
                       f"{' (' + str(f['year']) + ')' if f['year'] else ''}: {f['files']:,} files, {humanbytes(f['size'])}" for f in shown)
@@ -130,7 +130,7 @@ async def found_page(uid, start=0):
         *[[(f"{'✅ ' if f['chosen'] else ''}{f['title'][:40]}{' ' + str(f['year']) if f['year'] else ''}", f"lib:pick:{f['n']}:{start}")]
           for f in shown],
         [("◀️ Back", f"lib:found:{start - ON_PAGE}")] * (start > 0) + [("Next ▶️", f"lib:found:{start + ON_PAGE}")] * (len(films) > start + ON_PAGE),
-        [("🔎 Search again", "lib:find"), ("🔙 Library", "lib")],
+        [("🔎 Search again", "lib:find"), ("🔙 Back", "lib")],
     )
 
 

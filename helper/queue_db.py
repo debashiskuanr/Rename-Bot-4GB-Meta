@@ -5,7 +5,6 @@ Collections
 - pipelines: one document per Auto Rename job of a user ("pid" is its short number)
 - jobs:      one document per source file ("jid" is a short number for commands)
 - counters:  auto-increment numbers for pid / jid
-- helpers:   the helper bots and accounts, with their login
 - state:     worker state that must survive restarts (paused flag)
 """
 from datetime import datetime, timedelta, timezone
@@ -21,7 +20,6 @@ pipelines = _db["pipelines"]
 jobs = _db["jobs"]
 counters = _db["counters"]
 state = _db["state"]
-helpers = _db["helpers"]
 
 MAX_ATTEMPTS = 3
 ACTIVE = ("running",)
@@ -160,24 +158,8 @@ async def enqueue(pipeline, message, media, status="queued", **extra):
     return doc
 
 
-async def waiting(pid, **size):
-    """How many files of this size wait in the queue of a pipeline, for example waiting(1, **{"$gt": 2_000_000_000})."""
-    return await jobs.count_documents({"pid": pid, "status": "queued", "file_size": size})
-
-
-async def claim_library(worker, max_size, min_size=0):
-    """Take the next file of the Library, for a helper. Its post is there already, so the files need no order: one that
-    waits for its next try holds up nobody. Taking it is one step in the database, so no two helpers get the same file."""
-    pids = await pipelines.distinct("pid", {"enabled": True, "library": True})
-    return await jobs.find_one_and_update(
-        {"pid": {"$in": pids}, "status": "queued", "file_size": {"$gte": min_size, "$lte": max_size},
-         "$or": [{"not_before": {"$exists": False}}, {"not_before": {"$lte": now()}}]},
-        {"$set": {"status": "running", "stage": "starting", "progress": 0, "started_at": now(), "worker": worker}},
-        sort=[("src_msg_id", ASCENDING)], return_document=ReturnDocument.AFTER)
-
-
 async def claim_next():
-    """Take the next file, but none of the Library: those are for the helpers. The pipelines take turns; in each one the
+    """Take the next file, but none of the Mass Renamer: those are for its helpers. The pipelines take turns; in each one the
     files go by post number, so while a failed file waits for its next try, the ones after it wait too and episodes stay in order."""
     for p in await pipelines.find({"enabled": True, "library": {"$ne": True}}).sort("served_at", ASCENDING).to_list(None):
         job = await jobs.find_one({"pipeline_id": p["_id"], "status": "queued"}, sort=[("src_msg_id", ASCENDING)])

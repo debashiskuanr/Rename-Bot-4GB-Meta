@@ -8,7 +8,8 @@ from pyrogram.handlers import MessageHandler
 from plugins.cb_data import app as Client2
 from config import *
 from server import start_web_server
-from helper import auto_worker, helpers, library
+from helper import auto_worker
+from helper import mass_renamer  # Mass Renamer
 from helper.error_log import error_log
 
 # Set up logging
@@ -70,8 +71,7 @@ async def main():
 
         # 4. Auto Rename worker (MongoDB queue, one file at a time)
         auto_worker.start(bot, premium)
-        library.start(bot)
-        helpers.start(bot, premium)
+        mass_renamer.start(bot, premium)  # Mass Renamer
 
         # Command menus: users see user commands, admins see admin ones too
         try:
@@ -90,9 +90,8 @@ async def main():
         raise
     finally:
         # 7. Stop everything gracefully when shutting down
-        await library.stop()
+        await mass_renamer.stop()  # Mass Renamer
         await auto_worker.stop()
-        await helpers.stop()
         if errors:
             errors.cancel()
             try:

@@ -21,6 +21,7 @@ from pyrogram.errors import FloodWait, RPCError
 
 from helper import auto_worker
 from helper import queue_db as qdb
+from helper.mass_renamer import worker
 from helper.menus import esc
 from helper.name_cleaner import literal
 
@@ -155,8 +156,8 @@ async def _copy_some(bot):
     if not rows:
         save(on=None)
         done = numbers()
-        await auto_worker.tell(setting("owner_id"), f"✅ <b>The library is finished</b>\n\n{done['done']:,} files copied, "
-                               f"{done['failed']:,} not copied.", [("📚 Library", "lib")])
+        await auto_worker.tell(setting("owner_id"), f"✅ <b>The copying is finished</b>\n\n{done['done']:,} files copied, "
+                               f"{done['failed']:,} not copied.", [("🚚 Mass Renamer", "lib")])
         return False
     posts = {}
     for chat in {row["chat"] for row in rows}:
@@ -182,8 +183,8 @@ async def _copy_some(bot):
             if len(failed) >= MOST_ERRORS:  # it is not about these files, so they get another turn
                 sql(f"update files set error = null where n in ({', '.join(map(str, failed))})")
                 save(on=None)
-                await auto_worker.tell(setting("owner_id"), f"⏸ <b>The library stopped</b>\n\n{MOST_ERRORS} files in a row could "
-                                       f"not be copied:\n<code>{esc(e)}</code>\n\nNo file is lost.", [("📚 Library", "lib")])
+                await auto_worker.tell(setting("owner_id"), f"⏸ <b>The copying stopped</b>\n\n{MOST_ERRORS} files in a row could "
+                                       f"not be copied:\n<code>{esc(e)}</code>\n\nNo file is lost.", [("🚚 Mass Renamer", "lib")])
                 return False
         else:
             failed = []
@@ -224,9 +225,9 @@ async def queue_renames():
     if not sql(chosen.format(">="), 0, 1):
         return
     pipe, limit = await _pipeline(), auto_worker.BOT_UPLOAD_LIMIT
-    rows = sql(chosen.format("<="), limit, max(0, QUEUE - await qdb.waiting(pipe["pid"], **{"$lte": limit})))
-    if auto_worker.big_helper():
-        rows += sql(chosen.format(">"), limit, max(0, QUEUE - await qdb.waiting(pipe["pid"], **{"$gt": limit})))
+    rows = sql(chosen.format("<="), limit, max(0, QUEUE - await worker.waiting(pipe["pid"], **{"$lte": limit})))
+    if worker.big_helper():
+        rows += sql(chosen.format(">"), limit, max(0, QUEUE - await worker.waiting(pipe["pid"], **{"$gt": limit})))
     if not rows:
         return
     for row in rows:
