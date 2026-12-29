@@ -1,5 +1,6 @@
 # helper/helpers.py
-"""Helper bots and premium accounts: more hands for the renaming of the Library.
+"""Helper bots and premium accounts: they do all downloads and uploads of the Library. The main bot is the manager: it copies
+the posts, fills the queue, gives out the files and looks after the server, but downloads and uploads nothing for the Library.
 
 The admin adds them in the main bot (Admin Panel -> Helpers). MongoDB keeps only their login session, so they are
 back after a restart without a new login. Their work is done in helper/auto_worker.py.
@@ -59,7 +60,8 @@ async def stop():
     await asyncio.gather(*_tasks.values(), return_exceptions=True)
     for uid, entry in list(auto_worker._helpers.items()):
         await auto_worker.remove_helper(uid)
-        await entry["client"].stop()
+        if uid not in _taken:  # bot.py stops the premium account of the settings
+            await entry["client"].stop()
 
 
 async def saved():

@@ -165,10 +165,10 @@ async def waiting(pid, **size):
     return await jobs.count_documents({"pid": pid, "status": "queued", "file_size": size})
 
 
-async def claim_library(worker, max_size, min_size=0, **match):
-    """Take the next file of the Library (or of the pipelines that match). Its post is there already, so the files need no order: one that
-    waits for its next try holds up nobody. Taking it is one step in the database, so no two bots get the same file."""
-    pids = await pipelines.distinct("pid", {"enabled": True, "library": True, **match})
+async def claim_library(worker, max_size, min_size=0):
+    """Take the next file of the Library, for a helper. Its post is there already, so the files need no order: one that
+    waits for its next try holds up nobody. Taking it is one step in the database, so no two helpers get the same file."""
+    pids = await pipelines.distinct("pid", {"enabled": True, "library": True})
     return await jobs.find_one_and_update(
         {"pid": {"$in": pids}, "status": "queued", "file_size": {"$gte": min_size, "$lte": max_size},
          "$or": [{"not_before": {"$exists": False}}, {"not_before": {"$lte": now()}}]},
@@ -176,16 +176,10 @@ async def claim_library(worker, max_size, min_size=0, **match):
         sort=[("src_msg_id", ASCENDING)], return_document=ReturnDocument.AFTER)
 
 
-async def claim_next(bot_limit, user_limit):
-    """Take the next file. The pipelines take turns; in each one the files go by post number, so while a failed
-    file waits for its next try, the ones after it wait too and episodes stay in order."""
-    for p in await pipelines.find({"enabled": True}).sort("served_at", ASCENDING).to_list(None):
-        if p.get("library"):  # the helper bots take these files too
-            job = await claim_library("main", user_limit if p["client"] == "user" else bot_limit, pid=p["pid"])
-            if job:
-                await pipelines.update_one({"_id": p["_id"]}, {"$set": {"served_at": now()}})
-                return job
-            continue
+async def claim_next():
+    """Take the next file, but none of the Library: those are for the helpers. The pipelines take turns; in each one the
+    files go by post number, so while a failed file waits for its next try, the ones after it wait too and episodes stay in order."""
+    for p in await pipelines.find({"enabled": True, "library": {"$ne": True}}).sort("served_at", ASCENDING).to_list(None):
         job = await jobs.find_one({"pipeline_id": p["_id"], "status": "queued"}, sort=[("src_msg_id", ASCENDING)])
         if not job or job.get("not_before", now()) > now():
             continue
@@ -210,7 +204,7 @@ async def finish(job_id, dest_msg_id, final_name, warning=None):
     await jobs.update_one({"_id": job_id}, {"$set": {
         "status": "done", "dest_msg_id": dest_msg_id, "final_name": final_name,
         "warning": warning, "finished_at": now(), "stage": "done", "progress": 100,
-    }})
+    }, "$unset": {"new_name": "", "new_caption": "", "poster": ""}})  # hundreds of thousands stay in the database
 
 
 async def fail(job, error, retry=True):

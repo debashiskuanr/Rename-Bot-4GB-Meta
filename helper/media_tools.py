@@ -54,6 +54,9 @@ async def run(cmd, timeout=None):
         proc.kill()
         await proc.communicate()
         return -1, b"", b"timeout"
+    except asyncio.CancelledError:
+        proc.kill()  # or it goes on writing after its folder is deleted
+        raise
     return proc.returncode, out, err
 
 

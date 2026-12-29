@@ -7,7 +7,7 @@ import os
 from pyrogram import Client, filters
 
 from config import ADMINS
-from helper import library
+from helper import auto_worker, library
 from helper import queue_db as qdb
 from helper.menus import ask, esc, keyboard, show
 from helper.progress import humanbytes
@@ -38,6 +38,8 @@ async def library_page():
         pid = library.setting("pid")
         done = (await qdb.counts(pid=pid))["done"] if pid else 0
         text += f"<b>Really renamed:</b> {done:,} of {n['chosen']:,} chosen files\n"
+        if not any(e["on"] for e in auto_worker._helpers.values()):
+            text += "\n⚠️ The chosen files wait for a helper. Add one in Admin Panel → 🤖 Helpers.\n"
     return text, keyboard(
         [("⏸ Stop", "lib:off") if on else ("▶️ Start", "lib:on")] * bool(left) + [("🔄 Refresh", "lib")],
         [("✏️ Choose files to rename", "lib:find")],
@@ -142,8 +144,8 @@ async def ask_words(bot, query):
         _search[message.from_user.id] = " ".join((message.text or "").split())
         return await found_page(message.from_user.id)
 
-    await ask(query, "<b>✏️ Choose files to rename</b>\n\nI download these files and upload them again with the new name, your tag and "
-                     "your metadata. They keep their place in the new channel.\n\nSend me a title. You can add a year, a quality or a "
+    await ask(query, "<b>✏️ Choose files to rename</b>\n\nThe helpers download these files and upload them again with the new name, your "
+                     "tag and your metadata. They keep their place in the new channel.\n\nSend me a title. You can add a year, a quality or a "
                      "language.\n\n<b>Examples:</b> <code>Dark 2017</code>, <code>Iron Man 1080p</code>, <code>2026 1080p</code>", save, "lib")
 
 

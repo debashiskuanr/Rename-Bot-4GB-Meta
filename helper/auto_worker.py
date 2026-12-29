@@ -23,6 +23,7 @@ import shutil
 import time
 from datetime import timedelta
 
+import psutil
 from pyrogram import Client, StopTransmission, enums
 from pyrogram.errors import BadRequest, FloodWait, Forbidden, NotAcceptable
 from pyrogram.types import InputMediaAudio, InputMediaDocument, InputMediaVideo
@@ -48,6 +49,9 @@ SETTLE = 2                                # seconds to wait for more posts that 
 LOOK_EVERY = 300                          # seconds between looks for posts that Telegram did not announce
 LONG_WAIT = 60                            # a helper bot gives its file back when Telegram asks for a longer wait
 RIGHTS_EVERY = 300                        # seconds between looks whether a helper bot got its missing rights
+FILE_MEMORY = 100 * 1024 ** 2              # what one file needs at most (measured: about 60 MB)
+FREE_MEMORY = 200 * 1024 ** 2              # always left for the rest of the server
+BUSY_PROCESSOR = 90                       # percent; then no other file starts
 LEFT_LIST = 20                            # forwarded posts in one message to the user ...
 LEFT_MOST = 100                           # ... and in all messages about one look at the source
 VIDEO_EXTS = {".mkv", ".mp4", ".avi", ".mov", ".m4v", ".webm", ".ts", ".m2ts", ".flv", ".wmv", ".mpg", ".mpeg", ".vob", ".3gp"}
@@ -62,6 +66,7 @@ _running = {}   # job number -> {"job", "cancel", "need": bytes on the disk}, th
 _pipes = []     # all pipelines, on or off
 _first = {}     # source chat id -> first new post seen, for pipelines that start with it
 _newest = {}    # source chat id -> newest post seen
+_starting = asyncio.Lock()  # the bots look one after the other whether the server has room for a file
 
 
 class PermanentError(Exception):
@@ -414,6 +419,7 @@ async def _run():
             if not reader:
                 if _user:
                     await _warm_peers(_user)
+                    add_helper(_user)  # the Library's files over 2 GB
                 reader = asyncio.create_task(_read_loop(), name="auto-reader")
                 _tasks.append(reader)
                 log.info("Auto worker started")
@@ -423,12 +429,31 @@ async def _run():
             await asyncio.sleep(10)
 
 
+async def _server_full():
+    """What the server has too little of for one more file, or None. One file can always run."""
+    if not _running:
+        return None
+    if psutil.virtual_memory().available < FREE_MEMORY + FILE_MEMORY * (len(_running) + 1):
+        return "memory"
+    if await asyncio.to_thread(psutil.cpu_percent, 0.5) > BUSY_PROCESSOR:
+        return "processor"
+
+
+def _still_to_write(jid, entry):
+    """Bytes that this file will still need on the disk. What it has written is gone from the free space already."""
+    written = sum(os.path.getsize(os.path.join(folder, name))
+                  for folder, _, names in os.walk(os.path.join(WORK_ROOT, str(jid))) for name in names)
+    return max(entry["need"] - written, 0)
+
+
 async def _work():
     while True:
         if await qdb.is_paused():
             await _sleep_or_wake(5)
             continue
-        job = await qdb.claim_next(BOT_UPLOAD_LIMIT, PREMIUM_UPLOAD_LIMIT if _user else BOT_UPLOAD_LIMIT)
+        async with _starting:
+            full = await _server_full()
+            job = None if full else await qdb.claim_next()
         if not job:
             await _sleep_or_wake(15)
             continue
@@ -492,15 +517,18 @@ async def _help(client, entry):
                     await asyncio.sleep(RIGHTS_EVERY)
                     continue
                 allowed, told = pipe["pid"], False
-            job = await _claim_for(client)
+            async with _starting:
+                full = await _server_full()
+                job = None if full else await _claim_for(client)
             if not job:
-                entry["state"] = "nothing to do"
+                entry["state"] = f"waits, the server's {full} is in use" if full else "nothing to do"
                 await _sleep_or_wake(15)
                 continue
             entry["state"] = "working"
             pause = await _process_safely(job, client)
             if pause is None:  # an error: maybe the bot lost its rights
-                allowed = None
+                allowed, entry["state"] = None, "waits 1 min after an error"
+                await asyncio.sleep(60)  # a bot with a fault must not take one file after the other and fail them all
             elif pause:
                 entry["state"] = f"waits {pause // 60 + 1} min, Telegram or the full disk asks for it"
                 await asyncio.sleep(pause)
@@ -629,10 +657,8 @@ async def _process(job, workdir, helper=None):
     if not pipe:
         raise Skipped("deleted in Auto Rename")
     client = helper or client_for(pipe["client"])
-    if not helper and pipe.get("library") and job["file_size"] <= BOT_UPLOAD_LIMIT:
-        client = _bot  # the premium account is for the files over 2 GB
     longest = LONG_WAIT if helper else None
-    if not helper and client is _bot and pipe["client"] == "user" and not pipe.get("library"):
+    if not helper and client is _bot and pipe["client"] == "user":
         raise PermanentError("This needs the premium account, but STRING_SESSION is not set")
 
     msg = await client.get_messages(job["src_chat"], job["src_msg_id"])
@@ -656,7 +682,7 @@ async def _process(job, workdir, helper=None):
     os.makedirs(workdir, exist_ok=True)
     need = int(size * 2.2) + 300 * 1024 * 1024  # original + cleaned copy + headroom
     free = shutil.disk_usage(workdir).free
-    others = sum(entry["need"] for jid, entry in _running.items() if jid != job["jid"])
+    others = sum(_still_to_write(jid, entry) for jid, entry in _running.items() if jid != job["jid"])
     if free < need + others and others:
         raise DiskFull
     _running[job["jid"]]["need"] = need
@@ -711,6 +737,7 @@ async def _process(job, workdir, helper=None):
             new_filename = split_ext(new_filename)[0] + split_ext(original)[1]
             final_path = os.path.join(out_dir, new_filename)
         os.replace(path, final_path)
+    _running[job["jid"]]["need"] = 0  # all is written, the space it does not need is for the others
     _check_cancel(job)
 
     # 5. Thumbnail and cover, with the owner's settings and watermark

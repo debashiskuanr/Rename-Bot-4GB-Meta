@@ -209,11 +209,9 @@ async def _pipeline():
     """The Auto Rename job that replaces the chosen files in the new channel."""
     pipe = setting("pid") and await qdb.get_pipeline(setting("pid"))
     if not pipe:
-        fields = {"client": "user", "mode": "replace", "source_id": setting("dest_id"), "source_title": setting("dest_title"),
-                  "dest_id": None, "dest_title": None, "delete_source": False, "backup_id": None}
-        if not auto_worker._user or await auto_worker.missing_rights(fields):
-            fields["client"] = "bot"
-        pipe = await qdb.create_pipeline(setting("owner_id"), **fields, last_msg_id=None, library=True, enabled=True)
+        pipe = await qdb.create_pipeline(
+            setting("owner_id"), client="bot", mode="replace", source_id=setting("dest_id"), source_title=setting("dest_title"),
+            dest_id=None, dest_title=None, delete_source=False, backup_id=None, last_msg_id=None, library=True, enabled=True)
         save(pid=pipe["pid"])
         await auto_worker.reload_sources()
     return pipe
@@ -227,7 +225,7 @@ async def queue_renames():
         return
     pipe, limit = await _pipeline(), auto_worker.BOT_UPLOAD_LIMIT
     rows = sql(chosen.format("<="), limit, max(0, QUEUE - await qdb.waiting(pipe["pid"], **{"$lte": limit})))
-    if pipe["client"] == "user" and auto_worker._user or auto_worker.big_helper():
+    if auto_worker.big_helper():
         rows += sql(chosen.format(">"), limit, max(0, QUEUE - await qdb.waiting(pipe["pid"], **{"$gt": limit})))
     if not rows:
         return
