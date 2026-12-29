@@ -5,7 +5,8 @@ import io
 import logging
 import os
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+import aiohttp
+from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps, ImageStat
 
 from helper.media_tools import probe, run
 
@@ -13,6 +14,8 @@ log = logging.getLogger(__name__)
 
 THUMB_SIDE = 320            # Telegram's limits for a thumbnail
 THUMB_BYTES = 200 * 1024
+POSTER_BYTES = 20 * 1024 ** 2  # a larger picture from the internet is not a poster
+POSTER_SIDE = 2560
 WM_MAX_LENGTH = 40          # characters in each line
 WM_MAX_LINES = 3
 
@@ -43,9 +46,9 @@ def picture_settings(user):
     }
 
 
-async def prepare_pictures(client, media, path, s, folder, own_photo_client=None):
+async def prepare_pictures(client, media, path, s, folder, own_photo_client=None, poster=None):
     """Returns (thumbnail, cover) for an upload. Both can be None; only videos can be sent with a cover.
-    Uses the first picture that works: the user's photo (if chosen), the video's cover, the file's thumbnail, a frame.
+    Uses the first picture that works: the poster (a link), the user's photo (if chosen), the video's cover, the file's thumbnail, a frame.
     media: the Telegram file, path: the downloaded one, s: picture_settings(), folder: where the pictures are saved.
     own_photo_client: the bot, when another account reads the file (a file ID only works for the account that got it)."""
     cover, thumbs = getattr(media, "video_cover", None), getattr(media, "thumbs", None)
@@ -54,11 +57,13 @@ async def prepare_pictures(client, media, path, s, folder, own_photo_client=None
         "cover": (client, cover and cover.file_id),
         "thumbnail": (client, thumbs and thumbs[0].file_id),
     }
-    for name in (["own_photo"] if s["mine"] else []) + ["cover", "thumbnail", "frame"]:
+    for name in (["poster"] if poster else []) + (["own_photo"] if s["mine"] else []) + ["cover", "thumbnail", "frame"]:
         target = os.path.join(folder, f"{name}.jpg")
         try:
             if name == "frame":
                 picture = await _grab_frame(path, target)
+            elif name == "poster":
+                picture = await _fetch(poster, target)
             else:
                 account, file_id = sources[name]
                 picture = file_id and await account.download_media(file_id, file_name=target)
@@ -67,6 +72,24 @@ async def prepare_pictures(client, media, path, s, folder, own_photo_client=None
         except Exception as e:
             log.warning("Could not use the %s: %s", name, e)
     return None, None
+
+
+async def _fetch(link, target):
+    """Download a poster and save it as a JPEG that Telegram takes as a cover."""
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=60), headers={"User-Agent": "Mozilla/5.0"}) as web:
+        async with web.get(link, raise_for_status=True) as answer:
+            data = await answer.content.read(POSTER_BYTES + 1)
+            while len(data) <= POSTER_BYTES and (more := await answer.content.read(POSTER_BYTES)):
+                data += more
+    if len(data) > POSTER_BYTES:
+        raise ValueError("the poster is too large")
+
+    def save():
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+        img.thumbnail((POSTER_SIDE, POSTER_SIDE))
+        img.save(target, "JPEG", quality=92)
+        return target
+    return await asyncio.to_thread(save)
 
 
 def _make_both(path, s, folder):
@@ -108,6 +131,29 @@ async def _grab_frame(video_path, out_path):
 
 # ------------------------------------------------------------------ watermark
 
+def _free_place(img, width, height, margin):
+    """The calmest place for a text of this size, as (across, down) from 0 to 1: away from the title, faces and details.
+    Letters and faces are full of edges. The worst spot under the text counts as much as the average, so that it
+    does not touch the end of a title. The middle and the top left corner (Telegram's play button and time) cost extra."""
+    w, h = img.size
+    scale = 240 / w
+    edges = img.convert("L").resize((240, max(1, round(h * scale)))).filter(ImageFilter.FIND_EDGES)
+    edges = edges.crop((2, 2, edges.width - 2, edges.height - 2)).resize(edges.size)  # its frame is not a real edge
+    calm = edges.filter(ImageFilter.BoxBlur(3))
+    best = None
+    for x in (0, 0.5, 1):
+        for step in range(9):
+            y = step / 8
+            left, top = margin + x * (w - 2 * margin - width), margin + y * (h - 2 * margin - height)
+            box = [round(v * scale) for v in (left, top, left + width, top + height)]
+            box[2:] = max(box[2], box[0] + 1), max(box[3], box[1] + 1)
+            part = calm.crop(box)
+            busy = ImageStat.Stat(part).mean[0] + part.getextrema()[1] + 12 * (1 - abs(2 * y - 1)) + 15 * (x == 0 and y < 0.2)
+            if best is None or busy < best[0]:
+                best = busy, x, y
+    return best[1:]
+
+
 def watermark(img, s):
     """The picture with the user's text (one or more lines) on it. It grows with the picture and always fits its width."""
     w, h = img.size
@@ -117,8 +163,13 @@ def watermark(img, s):
     font = ImageFont.load_default(max(1, int(size / max(1, too_wide))))
     color, alpha = WM_COLORS[s["wm_color"]], round(255 * WM_STRENGTHS[s["wm_strength"]])
     outline = (255, 255, 255) if s["wm_color"] == "black" else (0, 0, 0)
-    x, y = WM_PLACES[s["wm_place"]]
     margin = min(w, h) * 0.04
+    if s["wm_place"] == "auto":
+        box = ImageDraw.Draw(img).multiline_textbbox((0, 0), s["wm_text"], font=font, spacing=font.size * 0.2)
+        text_height = box[3]
+        x, y = _free_place(img, box[2], text_height, margin)
+    else:
+        x, y = WM_PLACES[s["wm_place"]]
     across, side = margin + x * (w - 2 * margin), "lmr"[int(x * 2)]
     layer = Image.new("RGBA", img.size)
     draw = ImageDraw.Draw(layer)
@@ -135,9 +186,10 @@ def watermark(img, s):
             draw.text(**place, fill=(*color, alpha))
             top += row
     else:
+        auto = s["wm_place"] == "auto"
         draw.text(
-            (across, margin + y * (h - 2 * margin)), s["wm_text"], font=font,
-            anchor=side + "amd"[int(y * 2)], align=("left", "center", "right")[int(x * 2)],
+            (across, margin + y * (h - 2 * margin - (text_height if auto else 0))), s["wm_text"], font=font,
+            anchor=side + ("a" if auto else "amd"[int(y * 2)]), align=("left", "center", "right")[int(x * 2)],
             spacing=font.size * 0.2, fill=(*color, alpha),
             stroke_width=max(1, round(font.size * 0.08)), stroke_fill=(*outline, alpha))
     return Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")

@@ -130,7 +130,7 @@ async def set_last_read(pipeline_id, msg_id):
 
 async def enqueue(pipeline, message, media, status="queued", **extra):
     """Queue one source post. Returns the job, or None if this post is already queued/processed.
-    extra: new_name and new_caption, when they are known already."""
+    extra: new_name, new_caption and poster (a link), when they are known already."""
     if pipeline["mode"] == "dest" and pipeline["skip_duplicates"] and media.file_unique_id:
         seen = await jobs.find_one({
             "pipeline_id": pipeline["_id"], "file_unique_id": media.file_unique_id,

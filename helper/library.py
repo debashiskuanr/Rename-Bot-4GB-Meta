@@ -4,8 +4,8 @@
 Copying needs no download, but Telegram keeps the old file name. The files the admin chooses are really renamed:
 after they are copied, an Auto Rename job ("library") replaces them in the same post, so the order stays.
 
-The list is data/library.db. Table "files": n (the order), chat, msg, uid, title, year, name, caption, size, and the
-progress: new_id (the copy's post), error, rename (0 no, 1 chosen, 2 in the Auto Rename queue).
+The list is data/library.db. Table "files": n (the order), chat, msg, uid, title, year, name, caption, size,
+poster (a link, or null), and the progress: new_id (the copy's post), error, rename (0 no, 1 chosen, 2 in the Auto Rename queue).
 Table "settings": dest_id, dest_title, owner_id, on, pid (of the Auto Rename job).
 """
 import asyncio
@@ -81,6 +81,13 @@ def install(path):
         raise ValueError("This is not a library list.")
     os.makedirs(os.path.dirname(PATH), exist_ok=True)
     os.replace(path, PATH)
+    _upgrade()
+
+
+def _upgrade():
+    """Lists from before the posters have no column for them."""
+    if "poster" not in [column["name"] for column in sql("pragma table_info(files)")]:
+        sql("alter table files add column poster text")
 
 
 def numbers():
@@ -110,6 +117,8 @@ def files_of(n, text):
 # ------------------------------------------------------------------ copying
 
 def start(bot):
+    if ready():
+        _upgrade()
     _tasks.extend([asyncio.create_task(_run(bot), name="library"), asyncio.create_task(_feed(), name="library-feed")])
 
 
@@ -225,7 +234,7 @@ async def queue_renames():
     for row in rows:
         post = SimpleNamespace(id=row["new_id"], chat=SimpleNamespace(id=setting("dest_id")))
         media = SimpleNamespace(file_unique_id=row["uid"], file_name=row["name"], file_size=row["size"])
-        await qdb.enqueue(pipe, post, media, new_name=row["name"], new_caption=row["caption"])
+        await qdb.enqueue(pipe, post, media, new_name=row["name"], new_caption=row["caption"], poster=row["poster"])
         sql("update files set rename = 2 where n = ?", row["n"])
     auto_worker.wake()
 
