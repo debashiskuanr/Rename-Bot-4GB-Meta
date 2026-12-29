@@ -48,7 +48,7 @@ async def library_page():
     return text, keyboard(
         [("⏸ Stop", "lib:off") if on else ("▶️ Start", "lib:on")] * bool(left) + [("🔄 Refresh", "lib")],
         [("✏️ Choose files to rename", "lib:find"), ("✅ Rename all files", "lib:all")],
-        [("🤖 Helpers", "hl")],
+        [("📊 Live status", "lib:live"), ("🤖 Helpers", "hl")],
         [("🔁 Try the failed again", "lib:again")] if n["failed"] else [],
         [("📤 New channel", "lib:dest"), ("📥 New list", "lib:list")] if not n["done"] else [],
         [("🧹 Start over", "lib:over")] if n["done"] or n["failed"] or n["chosen"] else [],

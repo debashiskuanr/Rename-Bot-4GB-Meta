@@ -545,6 +545,12 @@ async def _notify_failure(job, error):
 
 # ------------------------------------------------------------------ the actual job
 
+async def _stage(job, stage, progress=None):
+    """The file goes on with its next step."""
+    _running[job["jid"]].update(stage=stage, now=stage, current=0, total=0, began=time.time())
+    await qdb.set_stage(job["_id"], stage, progress)
+
+
 def _progress_cb(job, stage, client):
     last = {"t": 0.0, "log": time.time()}
     began = time.time()
@@ -553,6 +559,7 @@ def _progress_cb(job, stage, client):
         if _running[job["jid"]]["cancel"]:
             client.stop_transmission()
         t = time.time()
+        _running[job["jid"]].update(current=current, total=total)
         _running[job["jid"]]["now"] = f"{stage} {current * 100 // max(total, 1)}% · {humanbytes(current / max(t - began, 1))}/s"
         if t - last["t"] >= PROGRESS_SAVE_INTERVAL or current == total:
             last["t"] = t
@@ -646,7 +653,7 @@ async def _process(job, workdir, helper=None):
 
     # 2. Download
     _check_cancel(job)
-    await qdb.set_stage(job["_id"], "downloading", 0)
+    await _stage(job, "downloading", 0)
     # The sender's file name must not choose the path. A file without a name gets a safe one from the library.
     sender_name = getattr(media, "file_name", None)
     local_name = "file" + split_ext(sender_name)[1] if sender_name else ""
@@ -661,7 +668,7 @@ async def _process(job, workdir, helper=None):
     _note(job, "downloaded %s in %s (%s/s)", humanbytes(size), _took(started), humanbytes(size / max(time.time() - started, 1)))
 
     # 3. Name
-    await qdb.set_stage(job["_id"], "making the new name")
+    await _stage(job, "making the new name")
     owner = await asyncio.to_thread(find_one, pipe["owner_id"]) or {}
     original = sender_name or os.path.basename(path)
     if not split_ext(original)[1]:
@@ -669,7 +676,7 @@ async def _process(job, workdir, helper=None):
     new_filename = job.get("new_name") or await file_name_for(pipe, owner, original, msg.caption, path)
 
     # 4. Metadata: the new title and our text (stream copy, no re-encode). An empty text wipes everything old
-    await qdb.set_stage(job["_id"], "cleaning metadata")
+    await _stage(job, "cleaning metadata")
     tag_text = pipe["metadata_text"] if pipe["metadata_text"] is not None else (owner.get("metadata_code") or "")
     info = await probe(path)
     began = time.time()
@@ -691,6 +698,7 @@ async def _process(job, workdir, helper=None):
     _check_cancel(job)
 
     # 5. Thumbnail and cover, with the owner's settings and watermark
+    await _stage(job, "making the thumbnail")
     pictures = picture_settings(owner)
     if pipe.get("library"):  # Mass Renamer: the poster (or a frame) with the watermark in a free place, and clean as the cover
         pictures.update(mine=False, old=False, wm_place="auto", wm_cover=False)
@@ -717,7 +725,7 @@ async def _process(job, workdir, helper=None):
         kind = "video" if msg.video else "audio" if msg.audio else "document"
     elif kind == "auto":
         kind = "video" if has_video else ("audio" if has_audio else "document")
-    await qdb.set_stage(job["_id"], "uploading", 0)
+    await _stage(job, "uploading", 0)
     file = {"file_name": short_name(new_filename, owner_tag(pipe, owner), owner.get("keep_tag")), "caption": caption, "thumb": thumb}
     if kind != "document":
         file["duration"] = info["duration"]
