@@ -47,7 +47,7 @@ async def remove_helper(uid):
     entry["task"].cancel()
     await asyncio.gather(entry["task"], return_exceptions=True)
     for job in jobs:
-        if (await qdb.get_job(job["jid"]))["status"] == "running":  # not finished in the last moment
+        if (await qdb.get_job(job["jid"]) or {}).get("status") == "running":  # not finished in the last moment
             await qdb.requeue(job["_id"])
     auto_worker.wake()
 
@@ -103,7 +103,7 @@ async def _help(client, entry):
             if pause is None:  # an error: maybe the bot lost its rights
                 allowed, entry["state"] = None, "waits 1 min after an error"
                 await asyncio.sleep(60)  # a bot with a fault must not take one file after the other and fail them all
-            elif not pause and (await qdb.get_job(job["jid"]))["status"] == "done":
+            elif not pause and (await qdb.get_job(job["jid"]) or {}).get("status") == "done":
                 entry["files"] += 1
                 entry["bytes"] += job["file_size"]
             elif pause:

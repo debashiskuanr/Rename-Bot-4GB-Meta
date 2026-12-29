@@ -50,7 +50,8 @@ async def library_page():
         [("✏️ Choose files to rename", "lib:find"), ("✅ Rename all files", "lib:all")],
         [("🤖 Helpers", "hl")],
         [("🔁 Try the failed again", "lib:again")] if n["failed"] else [],
-        [("📤 New channel", "lib:dest")] if not n["done"] else [],
+        [("📤 New channel", "lib:dest"), ("📥 New list", "lib:list")] if not n["done"] else [],
+        [("🧹 Start over", "lib:over")] if n["done"] or n["failed"] or n["chosen"] else [],
         [("🔙 Admin", "admin")],
     )
 
@@ -118,6 +119,24 @@ async def ask_channel(bot, query):
         return f"✅ Saved\n\n{text}", buttons
 
     await ask(query, f"<b>📤 New channel</b>\n\n{CHANNEL_TXT}\n\nI must be an admin there with “Post messages”.", save, "lib", files=True)
+
+
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex("^lib:over$"))
+async def ask_start_over(bot, query):
+    await query.answer()
+    n = await asyncio.to_thread(library.numbers)
+
+    async def save(bot, message):
+        if (message.text or "").strip().lower() != "start over":
+            return "Nothing was changed.", keyboard([("🚚 Mass Renamer", "lib")])
+        await library.start_over(bot)
+        text, buttons = await library_page()
+        return f"✅ The progress is cleared\n\n{text}", buttons
+
+    await ask(query, f"<b>🧹 Start over?</b>\n\nI forget that {n['done']:,} files are copied, which files you chose, and the new "
+                     "channel. The list and your helpers stay, and nothing is deleted in the channels.\n\n"
+                     "⚠️ This is for after a test. In the real channel all files would be copied a second time.\n\n"
+                     "If you are sure, send me: <code>start over</code>", save, "lib")
 
 
 @Client.on_callback_query(filters.user(ADMINS) & filters.regex("^lib:(on|off|again)$"))

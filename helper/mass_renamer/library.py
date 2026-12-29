@@ -138,6 +138,27 @@ async def stop():
     for task in _tasks:
         task.cancel()
     await asyncio.gather(*_tasks, return_exceptions=True)
+    _tasks.clear()
+
+
+async def start_over(bot):
+    """Forget the progress, the chosen files and the new channel, for example after a test. The list stays, and nothing
+    is deleted in the channels."""
+    await stop()
+    try:
+        pid = setting("pid")
+        if pid:
+            for job in auto_worker.current_jobs():
+                if job["pid"] == pid:
+                    auto_worker.cancel_current(job["jid"])
+            await qdb.delete_pipeline(pid)
+            await qdb.jobs.delete_many({"pid": pid, "status": {"$ne": "running"}})
+            await auto_worker.reload_sources()
+        await asyncio.to_thread(sql, "update files set new_id = null, error = null, rename = 0 "
+                                     "where new_id is not null or error is not null or rename > 0")
+        sql("delete from settings")
+    finally:
+        start(bot)
 
 
 def wake():
