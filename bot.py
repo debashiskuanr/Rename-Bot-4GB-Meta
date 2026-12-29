@@ -8,7 +8,7 @@ from pyrogram.handlers import MessageHandler
 from plugins.cb_data import app as Client2
 from config import *
 from server import start_web_server
-from helper import auto_worker, library
+from helper import auto_worker, helpers, library
 from helper.error_log import error_log
 
 # Set up logging
@@ -71,6 +71,7 @@ async def main():
         # 4. Auto Rename worker (MongoDB queue, one file at a time)
         auto_worker.start(bot, premium)
         library.start(bot)
+        helpers.start(bot, premium)
 
         # Command menus: users see user commands, admins see admin ones too
         try:
@@ -91,6 +92,7 @@ async def main():
         # 7. Stop everything gracefully when shutting down
         await library.stop()
         await auto_worker.stop()
+        await helpers.stop()
         if errors:
             errors.cancel()
             try:

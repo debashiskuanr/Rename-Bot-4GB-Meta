@@ -5,6 +5,7 @@ Collections
 - pipelines: one document per Auto Rename job of a user ("pid" is its short number)
 - jobs:      one document per source file ("jid" is a short number for commands)
 - counters:  auto-increment numbers for pid / jid
+- helpers:   the helper bots and accounts, with their login
 - state:     worker state that must survive restarts (paused flag)
 """
 from datetime import datetime, timedelta, timezone
@@ -20,6 +21,7 @@ pipelines = _db["pipelines"]
 jobs = _db["jobs"]
 counters = _db["counters"]
 state = _db["state"]
+helpers = _db["helpers"]
 
 MAX_ATTEMPTS = 3
 ACTIVE = ("running",)
@@ -158,10 +160,32 @@ async def enqueue(pipeline, message, media, status="queued", **extra):
     return doc
 
 
-async def claim_next():
+async def waiting(pid, **size):
+    """How many files of this size wait in the queue of a pipeline, for example waiting(1, **{"$gt": 2_000_000_000})."""
+    return await jobs.count_documents({"pid": pid, "status": "queued", "file_size": size})
+
+
+async def claim_library(worker, max_size, min_size=0, **match):
+    """Take the next file of the Library (or of the pipelines that match). Its post is there already, so the files need no order: one that
+    waits for its next try holds up nobody. Taking it is one step in the database, so no two bots get the same file."""
+    pids = await pipelines.distinct("pid", {"enabled": True, "library": True, **match})
+    return await jobs.find_one_and_update(
+        {"pid": {"$in": pids}, "status": "queued", "file_size": {"$gte": min_size, "$lte": max_size},
+         "$or": [{"not_before": {"$exists": False}}, {"not_before": {"$lte": now()}}]},
+        {"$set": {"status": "running", "stage": "starting", "progress": 0, "started_at": now(), "worker": worker}},
+        sort=[("src_msg_id", ASCENDING)], return_document=ReturnDocument.AFTER)
+
+
+async def claim_next(bot_limit, user_limit):
     """Take the next file. The pipelines take turns; in each one the files go by post number, so while a failed
     file waits for its next try, the ones after it wait too and episodes stay in order."""
     for p in await pipelines.find({"enabled": True}).sort("served_at", ASCENDING).to_list(None):
+        if p.get("library"):  # the helper bots take these files too
+            job = await claim_library("main", user_limit if p["client"] == "user" else bot_limit, pid=p["pid"])
+            if job:
+                await pipelines.update_one({"_id": p["_id"]}, {"$set": {"served_at": now()}})
+                return job
+            continue
         job = await jobs.find_one({"pipeline_id": p["_id"], "status": "queued"}, sort=[("src_msg_id", ASCENDING)])
         if not job or job.get("not_before", now()) > now():
             continue
@@ -215,9 +239,10 @@ async def mark(job_id, status, error=None):
     await jobs.update_one({"_id": job_id}, {"$set": {"status": status, "error": error, "finished_at": now(), "stage": None}})
 
 
-async def reset_interrupted():
-    """After a restart (e.g. a new Colab session) put jobs that were mid-way back in the queue."""
-    res = await jobs.update_many({"status": "running"}, {"$set": {"status": "queued", "stage": None}, "$unset": {"not_before": ""}})
+async def reset_interrupted(busy=()):
+    """After a restart (e.g. a new Colab session) put jobs that were mid-way back in the queue.
+    busy: the numbers of the jobs that a helper bot is working on right now."""
+    res = await jobs.update_many({"status": "running", "jid": {"$nin": list(busy)}}, {"$set": {"status": "queued", "stage": None}, "$unset": {"not_before": ""}})
     return res.modified_count
 
 

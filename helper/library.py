@@ -29,12 +29,14 @@ log = logging.getLogger("library")
 PATH = os.path.join("data", "library.db")
 PAUSE = 3          # seconds from one copy to the next: Telegram allows a bot about 20 posts a minute in one channel
 READ = 50          # posts read from the source channels at once
+QUEUE = 200        # files that wait in the Auto Rename queue at once; the database is too small for all
+FEED_EVERY = 30    # seconds between looks whether the queue needs more files
 MOST_ERRORS = 5    # errors in a row that stop the copying
 WAITING = "new_id is null and error is null"
 MOVIE = "name not like '%\\_part0__\\_%' escape '\\'"  # pieces of a cut file can't be renamed on their own
 
 _wake = asyncio.Event()
-_task = None
+_tasks = []
 
 
 # ------------------------------------------------------------------ the list
@@ -108,14 +110,13 @@ def files_of(n, text):
 # ------------------------------------------------------------------ copying
 
 def start(bot):
-    global _task
-    _task = asyncio.create_task(_run(bot), name="library")
+    _tasks.extend([asyncio.create_task(_run(bot), name="library"), asyncio.create_task(_feed(), name="library-feed")])
 
 
 async def stop():
-    if _task:
-        _task.cancel()
-        await asyncio.gather(_task, return_exceptions=True)
+    for task in _tasks:
+        task.cancel()
+    await asyncio.gather(*_tasks, return_exceptions=True)
 
 
 def wake():
@@ -210,17 +211,34 @@ async def _pipeline():
 
 
 async def queue_renames():
-    """Put the chosen files that are copied already in the Auto Rename queue."""
-    rows = sql("select * from files where rename = 1 and new_id is not null order by n")
+    """Put the next chosen files that are copied already in the Auto Rename queue. Files that are too big for bots
+    are counted on their own, so they never keep the bots waiting. Without a premium account they stay in the list."""
+    chosen = "select * from files where rename = 1 and new_id is not null and size {} ? order by n limit ?"
+    if not sql(chosen.format(">="), 0, 1):
+        return
+    pipe, limit = await _pipeline(), auto_worker.BOT_UPLOAD_LIMIT
+    rows = sql(chosen.format("<="), limit, max(0, QUEUE - await qdb.waiting(pipe["pid"], **{"$lte": limit})))
+    if pipe["client"] == "user" and auto_worker._user or auto_worker.big_helper():
+        rows += sql(chosen.format(">"), limit, max(0, QUEUE - await qdb.waiting(pipe["pid"], **{"$gt": limit})))
     if not rows:
         return
-    pipe = await _pipeline()
     for row in rows:
         post = SimpleNamespace(id=row["new_id"], chat=SimpleNamespace(id=setting("dest_id")))
         media = SimpleNamespace(file_unique_id=row["uid"], file_name=row["name"], file_size=row["size"])
         await qdb.enqueue(pipe, post, media, new_name=row["name"], new_caption=row["caption"])
         sql("update files set rename = 2 where n = ?", row["n"])
     auto_worker.wake()
+
+
+async def _feed():
+    """Keep the Auto Rename queue filled."""
+    while True:
+        try:
+            if ready():
+                await queue_renames()
+        except Exception:  # for example, no connection
+            log.exception("Could not fill the rename queue, next try soon")
+        await asyncio.sleep(FEED_EVERY)
 
 
 async def missing_rights():

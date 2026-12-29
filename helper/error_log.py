@@ -24,8 +24,11 @@ PAUSE = 60              # seconds between two messages
 SHOWN = 3               # errors in the message itself, the file has all
 
 
+SESSIONS = []            # the logins of the helper bots and accounts
+
+
 def _secrets():
-    values = [API_HASH, BOT_TOKEN, STRING_SESSION, DATABASE_URL]
+    values = [API_HASH, BOT_TOKEN, STRING_SESSION, DATABASE_URL, *SESSIONS]
     for word in urlsplit(DATABASE_URL or "").netloc.rpartition("@")[0].split(":")[1:]:  # the database password
         values += [word, unquote(word)]
     return [value for value in values if value]

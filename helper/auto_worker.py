@@ -8,6 +8,9 @@ Telegram numbers a channel's posts 1, 2, 3 ... so a source is read by number, fr
 ("last_msg_id") to the newest one. A new post only wakes the reader. That keeps the order of the channel, and also
 finds the posts made while the bot was offline or the pipeline was off. The queue survives restarts.
 
+Helper bots and accounts (helper/helpers.py) take files of the Library from the same queue, each one its own file.
+Premium accounts do the files that are too big for bots, the bots do all others.
+
 "Pipeline" is the name in the code for one Auto Rename job of a user; "job" is one file in the queue.
 """
 import asyncio
@@ -43,6 +46,8 @@ PROGRESS_SAVE_INTERVAL = 10               # seconds between progress writes to M
 READ_SIZE = 100                           # posts read from a source at once
 SETTLE = 2                                # seconds to wait for more posts that come in together
 LOOK_EVERY = 300                          # seconds between looks for posts that Telegram did not announce
+LONG_WAIT = 60                            # a helper bot gives its file back when Telegram asks for a longer wait
+RIGHTS_EVERY = 300                        # seconds between looks whether a helper bot got its missing rights
 LEFT_LIST = 20                            # forwarded posts in one message to the user ...
 LEFT_MOST = 100                           # ... and in all messages about one look at the source
 VIDEO_EXTS = {".mkv", ".mp4", ".avi", ".mov", ".m4v", ".webm", ".ts", ".m2ts", ".flv", ".wmv", ".mpg", ".mpeg", ".vob", ".3gp"}
@@ -52,7 +57,8 @@ _user: Client = None
 _wake = asyncio.Event()     # there is a file to rename
 _posted = asyncio.Event()   # there is something to read in a source channel
 _tasks = []
-_current = {"job": None, "cancel": False}
+_helpers = {}   # Telegram ID -> {"client", "task", "on", "state": what it does, "files", "bytes": done since the start}
+_running = {}   # job number -> {"job", "cancel", "need": bytes on the disk}, the files being renamed now
 _pipes = []     # all pipelines, on or off
 _first = {}     # source chat id -> first new post seen, for pipelines that start with it
 _newest = {}    # source chat id -> newest post seen
@@ -64,6 +70,10 @@ class PermanentError(Exception):
 
 class Skipped(Exception):
     """The file is not renamed, and that is fine."""
+
+
+class DiskFull(Exception):
+    """The files of the other bots need the space now. Later there is room."""
 
 
 # ------------------------------------------------------------------ pipeline cache
@@ -99,8 +109,8 @@ async def tell(owner_id, text, *rows):
 
 # ------------------------------------------------------------------ rights
 
-async def missing_rights(p):
-    """What the pipeline's account can't do in its channels, in words for the user. Empty when all is fine."""
+async def missing_rights(p, client=None):
+    """What the pipeline's account (or this helper bot) can't do in its channels, in words for the user. Empty when all is fine."""
     if p["client"] == "user" and not _user:
         return ["your premium account is not connected (STRING_SESSION)"]
     source = []
@@ -118,7 +128,7 @@ async def missing_rights(p):
     missing = []
     for chat_id, title, rights in channels:
         try:
-            me = await client_for(p["client"]).get_chat_member(chat_id, "me")
+            me = await (client or client_for(p["client"])).get_chat_member(chat_id, "me")
         except (BadRequest, Forbidden, NotAcceptable, KeyError, ValueError):
             missing.append(f"{title}: add it to the channel")
             continue
@@ -131,6 +141,14 @@ async def missing_rights(p):
         elif me.status in (enums.ChatMemberStatus.LEFT, enums.ChatMemberStatus.BANNED):
             missing.append(f"{title}: add it to the channel")
     return missing
+
+
+async def _lost_rights(p, helper):
+    """After an error: the file is not to blame when the helper bot lost its rights."""
+    try:
+        return bool(await missing_rights({**p, "client": "bot"}, helper))
+    except Exception:
+        return False  # for example, no connection
 
 
 async def _paused_without_rights(p):
@@ -351,15 +369,20 @@ async def stop():
     await asyncio.gather(*_tasks, return_exceptions=True)
 
 
+def current_jobs():
+    return [entry["job"] for entry in _running.values()]
+
+
 def current_job():
-    return _current["job"]
+    return next(iter(current_jobs()), None)
 
 
-def cancel_current():
-    if _current["job"]:
-        _current["cancel"] = True
-        return True
-    return False
+def cancel_current(jid=None):
+    """Skip this file, or the first one of those being renamed."""
+    entry = _running.get(jid) if jid else next(iter(_running.values()), None)
+    if entry:
+        entry["cancel"] = True
+    return bool(entry)
 
 
 def wake():
@@ -384,7 +407,7 @@ async def _run():
             await qdb.ensure_indexes()
             await qdb.upgrade_old_pipelines()
             await reload_sources()
-            reset = await qdb.reset_interrupted()
+            reset = await qdb.reset_interrupted(_running)
             if reset:
                 log.info("Re-queued %s interrupted job(s)", reset)
             await qdb.skip_deleted()
@@ -405,11 +428,85 @@ async def _work():
         if await qdb.is_paused():
             await _sleep_or_wake(5)
             continue
-        job = await qdb.claim_next()
+        job = await qdb.claim_next(BOT_UPLOAD_LIMIT, PREMIUM_UPLOAD_LIMIT if _user else BOT_UPLOAD_LIMIT)
         if not job:
             await _sleep_or_wake(15)
             continue
-        await _process_safely(job)
+        await asyncio.sleep(await _process_safely(job) or 0)
+
+
+def add_helper(client, on=True):
+    entry = _helpers[client.me.id] = {"client": client, "on": on, "state": "ready", "files": 0, "bytes": 0}
+    entry["task"] = asyncio.create_task(_help(client, entry), name=f"helper-{client.name}")
+
+
+async def remove_helper(uid):
+    """Stop this helper now. Its file goes back in the queue."""
+    entry = _helpers.pop(uid, None)
+    if not entry:
+        return
+    jobs = [e["job"] for e in _running.values() if e["helper"] is entry["client"]]
+    entry["task"].cancel()
+    await asyncio.gather(entry["task"], return_exceptions=True)
+    for job in jobs:
+        if (await qdb.get_job(job["jid"]))["status"] == "running":  # not finished in the last moment
+            await qdb.requeue(job["_id"])
+    wake()
+
+
+def big_helper():
+    """Is there a helper that can upload files that are too big for bots?"""
+    return any(e["on"] and e["client"].me.is_premium for e in _helpers.values())
+
+
+def _helper_name(client):
+    return f"@{client.me.username}" if client.me.username else client.me.first_name
+
+
+async def _claim_for(client):
+    if client.me.is_premium:  # only the files that no bot can take
+        return await qdb.claim_library(_helper_name(client), PREMIUM_UPLOAD_LIMIT, BOT_UPLOAD_LIMIT + 1)
+    return await qdb.claim_library(_helper_name(client), BOT_UPLOAD_LIMIT)
+
+
+async def _help(client, entry):
+    """The work of one helper."""
+    allowed, told = None, False  # allowed: the Library job it has the rights for
+    while _helpers.get(client.me.id) is entry:  # before Python 3.12, wait_for() can swallow the cancelling
+        try:
+            pipe = next((p for p in _pipes if p.get("library") and p["enabled"]), None)
+            if not entry["on"] or not pipe or await qdb.is_paused():
+                entry["state"] = "paused" if not entry["on"] else "nothing to do"
+                await _sleep_or_wake(5)
+                continue
+            if allowed != pipe["pid"]:
+                if not client.me.is_bot:
+                    await _warm_peers(client)
+                missing = await missing_rights({**pipe, "client": "bot"}, client)
+                if missing:
+                    entry["state"] = "needs rights: " + ", ".join(missing)
+                    if not told:
+                        await tell(pipe["owner_id"], f"⏸ <b>Helper {esc(_helper_name(client))} waits</b>\n\n<b>It needs:</b>\n"
+                                   + "\n".join(f"• {esc(m)}" for m in missing) + "\n\nIt starts by itself when it has them.")
+                    told = True
+                    await asyncio.sleep(RIGHTS_EVERY)
+                    continue
+                allowed, told = pipe["pid"], False
+            job = await _claim_for(client)
+            if not job:
+                entry["state"] = "nothing to do"
+                await _sleep_or_wake(15)
+                continue
+            entry["state"] = "working"
+            pause = await _process_safely(job, client)
+            if pause is None:  # an error: maybe the bot lost its rights
+                allowed = None
+            elif pause:
+                entry["state"] = f"waits {pause // 60 + 1} min, Telegram or the full disk asks for it"
+                await asyncio.sleep(pause)
+        except Exception:
+            log.exception("The helper %s had an error and starts again", client.name)
+            await asyncio.sleep(10)
 
 
 async def _sleep_or_wake(seconds):
@@ -420,17 +517,28 @@ async def _sleep_or_wake(seconds):
         pass
 
 
-async def _process_safely(job):
-    _current["job"], _current["cancel"] = job, False
+async def _process_safely(job, helper=None):
+    """Returns the seconds that the helper bot must wait now, or None after an error."""
+    _running[job["jid"]] = {"job": job, "cancel": False, "need": 0, "helper": helper}
     workdir = os.path.join(WORK_ROOT, str(job["jid"]))
     try:
-        await _process(job, workdir)
+        await _process(job, workdir, helper)
+        return 0
+    except DiskFull:
+        await qdb.requeue(job["_id"], delay_seconds=60)
+        return 60
     except FloodWait as e:
+        if helper:  # only this bot waits, another one can take the file
+            log.warning("Helper %s must wait %ss, job #%s goes back", helper.name, e.value, job["jid"])
+            await qdb.requeue(job["_id"])
+            wake()
+            return e.value + 5
         log.warning("FloodWait %ss on job #%s, will resume", e.value, job["jid"])
         await qdb.requeue(job["_id"], delay_seconds=e.value + 5)
         await qdb.skip_deleted()  # its pipeline may be gone by now
     except Skipped as e:
         await qdb.mark(job["_id"], "skipped", str(e))
+        return 0
     except asyncio.CancelledError:
         # Shutting down: leave the job "running"; it is re-queued on the next start.
         raise
@@ -440,7 +548,7 @@ async def _process_safely(job):
         pipe = await qdb.get_pipeline(job["pid"])
         if not pipe:
             await qdb.mark(job["_id"], "skipped", "deleted in Auto Rename")
-        elif await _paused_without_rights(pipe):
+        elif not helper and await _paused_without_rights(pipe) or helper and await _lost_rights(pipe, helper):
             await qdb.requeue(job["_id"])
         else:
             if not final:
@@ -448,12 +556,12 @@ async def _process_safely(job):
             if await qdb.fail(job, error, retry=not final):
                 await _notify_failure(job, error)
     finally:
-        _current["job"], _current["cancel"] = None, False
+        del _running[job["jid"]]
         shutil.rmtree(workdir, ignore_errors=True)
 
 
-def _check_cancel():
-    if _current["cancel"]:
+def _check_cancel(job):
+    if _running[job["jid"]]["cancel"]:
         raise Skipped("cancelled by /skip")
 
 
@@ -472,24 +580,26 @@ async def _notify_failure(job, error):
 
 def _progress_cb(job, stage, client):
     last = {"t": 0.0}
+    began = time.time()
 
     async def cb(current, total):
-        if _current["cancel"]:
+        if _running[job["jid"]]["cancel"]:
             client.stop_transmission()
         t = time.time()
+        _running[job["jid"]]["now"] = f"{stage} {current * 100 // max(total, 1)}% · {humanbytes(current / max(t - began, 1))}/s"
         if t - last["t"] >= PROGRESS_SAVE_INTERVAL or current == total:
             last["t"] = t
             await qdb.set_stage(job["_id"], stage, current * 100 / max(total, 1))
     return cb
 
 
-async def _with_floodwait(make_call, retries=3):
-    """Run a call, waiting out FloodWaits instead of failing the job."""
+async def _with_floodwait(make_call, retries=3, longest=None):
+    """Run a call, waiting out FloodWaits (up to so many seconds) instead of failing the job."""
     for attempt in range(retries):
         try:
             return await make_call()
         except FloodWait as e:
-            if attempt == retries - 1:
+            if attempt == retries - 1 or longest and e.value > longest:
                 raise
             await asyncio.sleep(e.value + 2)
 
@@ -514,12 +624,15 @@ def owner_tag(pipe, owner):
     return owner.get("name_tag") if pipe["name_tag"] is None else pipe["name_tag"]
 
 
-async def _process(job, workdir):
+async def _process(job, workdir, helper=None):
     pipe = await qdb.get_pipeline(job["pid"])
     if not pipe:
         raise Skipped("deleted in Auto Rename")
-    client = client_for(pipe["client"])
-    if pipe["client"] == "user" and not _user:
+    client = helper or client_for(pipe["client"])
+    if not helper and pipe.get("library") and job["file_size"] <= BOT_UPLOAD_LIMIT:
+        client = _bot  # the premium account is for the files over 2 GB
+    longest = LONG_WAIT if helper else None
+    if not helper and client is _bot and pipe["client"] == "user" and not pipe.get("library"):
         raise PermanentError("This needs the premium account, but STRING_SESSION is not set")
 
     msg = await client.get_messages(job["src_chat"], job["src_msg_id"])
@@ -536,13 +649,17 @@ async def _process(job, workdir):
         return await _tell_left(pipe["pid"], [msg])
 
     size = media.file_size or 0
-    limit = PREMIUM_UPLOAD_LIMIT if client is _user else BOT_UPLOAD_LIMIT
+    limit = PREMIUM_UPLOAD_LIMIT if client is _user or helper and helper.me.is_premium else BOT_UPLOAD_LIMIT
     if size > limit:
         raise PermanentError(f"File is {humanbytes(size)}; this account can upload at most {humanbytes(limit)}")
 
     os.makedirs(workdir, exist_ok=True)
     need = int(size * 2.2) + 300 * 1024 * 1024  # original + cleaned copy + headroom
     free = shutil.disk_usage(workdir).free
+    others = sum(entry["need"] for jid, entry in _running.items() if jid != job["jid"])
+    if free < need + others and others:
+        raise DiskFull
+    _running[job["jid"]]["need"] = need
     if free < need:
         raise RuntimeError(f"Not enough disk space: need {humanbytes(need)}, free {humanbytes(free)}")
 
@@ -558,14 +675,14 @@ async def _process(job, workdir):
         await qdb.set_stage(job["_id"], "backed up", backed_up=True)
 
     # 2. Download
-    _check_cancel()
+    _check_cancel(job)
     await qdb.set_stage(job["_id"], "downloading", 0)
     # The sender's file name must not choose the path. A file without a name gets a safe one from the library.
     sender_name = getattr(media, "file_name", None)
     local_name = "file" + split_ext(sender_name)[1] if sender_name else ""
     path = await _with_floodwait(lambda: client.download_media(
-        msg, file_name=os.path.join(workdir, local_name), progress=_progress_cb(job, "downloading", client)))
-    _check_cancel()
+        msg, file_name=os.path.join(workdir, local_name), progress=_progress_cb(job, "downloading", client)), longest=longest)
+    _check_cancel(job)
     if not path or not os.path.exists(path):
         raise RuntimeError("Download failed")
 
@@ -594,7 +711,7 @@ async def _process(job, workdir):
             new_filename = split_ext(new_filename)[0] + split_ext(original)[1]
             final_path = os.path.join(out_dir, new_filename)
         os.replace(path, final_path)
-    _check_cancel()
+    _check_cancel(job)
 
     # 5. Thumbnail and cover, with the owner's settings and watermark
     thumb, cover = await prepare_pictures(client, media, final_path, picture_settings(owner), workdir, _bot)
@@ -628,12 +745,15 @@ async def _process(job, workdir):
         file.update(video_cover=cover, width=info["width"], height=info["height"], supports_streaming=True)
     upload = _replace if replace else _send
     sent = await _with_floodwait(lambda: upload(
-        client, msg, pipe["dest_id"], kind, final_path, file, _progress_cb(job, "uploading", client)))
+        client, msg, pipe["dest_id"], kind, final_path, file, _progress_cb(job, "uploading", client)), longest=longest)
     if not sent:
-        _check_cancel()
+        _check_cancel(job)
         raise RuntimeError("Upload failed")
     await qdb.finish(job["_id"], sent.id, new_filename, warning)
     count_rename(size)
+    if helper and helper.me.id in _helpers:
+        _helpers[helper.me.id]["files"] += 1
+        _helpers[helper.me.id]["bytes"] += size
     log.info("Job #%s done -> %s", job["jid"], new_filename)
     if warning:
         await tell(pipe["owner_id"], f"⚠️ <b>Renamed, but its old metadata could not be removed</b> · Auto Rename #{pipe['pid']}\n\n"
