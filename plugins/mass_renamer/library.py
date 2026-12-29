@@ -2,9 +2,12 @@
 """Mass Renamer: the pages for copying a prepared list of files into one new channel (Admin Panel -> Mass Renamer).
 The work is done in helper/mass_renamer/library.py."""
 import asyncio
+import logging
 import os
+import time
 
 from pyrogram import Client, filters
+from pyrogram.errors import RPCError
 
 from config import ADMINS
 from helper.mass_renamer import library, worker
@@ -12,6 +15,8 @@ from helper import queue_db as qdb
 from helper.menus import ask, esc, keyboard, show
 from helper.progress import humanbytes
 from plugins.auto_rename import CHANNEL_TXT, _find_channel
+
+log = logging.getLogger("library")
 
 ON_PAGE = 8
 
@@ -42,7 +47,8 @@ async def library_page():
             text += "\n⚠️ The chosen files wait for a helper. Add one in 🤖 Helpers.\n"
     return text, keyboard(
         [("⏸ Stop", "lib:off") if on else ("▶️ Start", "lib:on")] * bool(left) + [("🔄 Refresh", "lib")],
-        [("✏️ Choose files to rename", "lib:find"), ("🤖 Helpers", "hl")],
+        [("✏️ Choose files to rename", "lib:find"), ("✅ Rename all files", "lib:all")],
+        [("🤖 Helpers", "hl")],
         [("🔁 Try the failed again", "lib:again")] if n["failed"] else [],
         [("📤 New channel", "lib:dest")] if not n["done"] else [],
         [("🔙 Admin", "admin")],
@@ -62,16 +68,36 @@ async def ask_list(bot, query):
     async def save(bot, message):
         if not message.document:
             return "❌ Please send the list as a file.", keyboard([("🔁 Try Again", "lib:list"), ("✖️ Cancel", "lib")])
-        path = await bot.download_media(message, file_name=os.path.join("downloads", f"library_{message.id}.db"))
+        path = os.path.join("downloads", f"library_{message.id}.db")
+        status, shown = await message.reply_text("📥 I am downloading the list: 0%"), time.monotonic()
+
+        async def progress(current, total):
+            nonlocal shown
+            if time.monotonic() - shown > 5:
+                shown = time.monotonic()
+                try:
+                    await status.edit_text(f"📥 I am downloading the list: {current * 100 // total}%")
+                except RPCError:
+                    pass  # an unchanged text or a wait must not stop the download
+
         try:
-            library.install(path)
-        except ValueError as e:
-            os.remove(path)
-            return f"❌ {esc(e)}", keyboard([("🚚 Mass Renamer", "lib")])
+            path = await bot.download_media(message, file_name=path, progress=progress)
+            if os.path.getsize(path) != message.document.file_size:
+                raise ValueError("The list did not arrive completely. Please send it again.")
+            await asyncio.to_thread(library.install, path)
+        except Exception as e:
+            if not isinstance(e, ValueError):  # that one is a text for the admin
+                log.exception("The list could not be used")
+            if path and os.path.exists(path):
+                os.remove(path)
+            return f"❌ {esc(e if isinstance(e, ValueError) else f'{type(e).__name__}: {e}')}", keyboard(
+                [("🔁 Try Again", "lib:list"), ("🚚 Mass Renamer", "lib")])
+        finally:
+            await status.delete()
         text, buttons = await library_page()
         return f"✅ Saved\n\n{text}", buttons
 
-    await ask(query, "<b>📥 The list</b>\n\nSend me the file <code>library.db</code>. A large one takes me a minute.", save, "lib", files=True)
+    await ask(query, "<b>📥 The list</b>\n\nSend me the file <code>final.db</code>. A large one takes me some minutes. I show you how far I am.", save, "lib", files=True)
 
 
 @Client.on_callback_query(filters.user(ADMINS) & filters.regex("^lib:dest$"))
@@ -132,6 +158,25 @@ async def found_page(uid, start=0):
         [("◀️ Back", f"lib:found:{start - ON_PAGE}")] * (start > 0) + [("Next ▶️", f"lib:found:{start + ON_PAGE}")] * (len(films) > start + ON_PAGE),
         [("🔎 Search again", "lib:find"), ("🔙 Back", "lib")],
     )
+
+
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex("^lib:all(:yes)?$"))
+async def choose_all(bot, query):
+    if not library.setting("dest_id"):
+        return await query.answer("Set the new channel first.", show_alert=True)
+    left = await asyncio.to_thread(library.not_chosen)
+    if not left["files"]:
+        return await query.answer("All files are chosen already.", show_alert=True)
+    if not query.matches[0].group(1):
+        await query.answer()
+        return await show(query.message, f"<b>✅ Rename all files?</b>\n\n{left['files']:,} files, {humanbytes(left['size'])}.\n\n"
+                          "Each one is copied first. Then a helper downloads it and uploads it again with its new name, caption, "
+                          "metadata, thumbnail and cover.\n\nYou can't take back all of them at once, only title by title.",
+                          keyboard([("✅ Yes, all files", "lib:all:yes"), ("✖️ Cancel", "lib")]))
+    await query.answer(f"{left['files']:,} files chosen")
+    await asyncio.to_thread(library.choose_all)
+    await library.queue_renames()
+    await show(query.message, *await library_page())
 
 
 @Client.on_callback_query(filters.user(ADMINS) & filters.regex("^lib:find$"))

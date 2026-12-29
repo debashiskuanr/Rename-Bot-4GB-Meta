@@ -630,6 +630,8 @@ async def _process(job, workdir, helper=None):
     _check_cancel(job)
     if not path or not os.path.exists(path):
         raise RuntimeError("Download failed")
+    if os.path.getsize(path) != size:  # Telegram can end a download early without an error
+        raise RuntimeError(f"Only {humanbytes(os.path.getsize(path)) or '0 B'} of {humanbytes(size)} were downloaded")
 
     # 3. Name
     await qdb.set_stage(job["_id"], "making the new name")

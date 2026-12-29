@@ -12,6 +12,7 @@ import asyncio
 import html
 import logging
 import os
+import shutil
 import sqlite3
 import time
 from types import SimpleNamespace
@@ -81,14 +82,15 @@ def install(path):
     except sqlite3.DatabaseError:
         raise ValueError("This is not a library list.")
     os.makedirs(os.path.dirname(PATH), exist_ok=True)
-    os.replace(path, PATH)
+    shutil.move(path, PATH)  # the folder data can be on another disk
     _upgrade()
 
 
 def _upgrade():
-    """Lists from before the posters have no column for them."""
+    """Lists from before the posters have no column for them. The index finds the next files for the queue at once."""
     if "poster" not in [column["name"] for column in sql("pragma table_info(files)")]:
         sql("alter table files add column poster text")
+    sql("create index if not exists ready on files (n) where rename = 1 and new_id is not null")
 
 
 def numbers():
@@ -113,6 +115,15 @@ def files_of(n, text):
     return [row[0] for row in sql(f"select n from files where title is ? and year is ? and {MOVIE}"
                                   + " and name like ? escape '\\'" * len(words) + " order by n",
                                   film["title"], film["year"], *(f"%{w}%" for w in words))]
+
+
+def not_chosen():
+    """How many files can still be chosen, and their size."""
+    return dict(sql(f"select count(*) as files, sum(size) as size from files where rename = 0 and {MOVIE}")[0])
+
+
+def choose_all():
+    sql(f"update files set rename = 1 where rename = 0 and {MOVIE}")
 
 
 # ------------------------------------------------------------------ copying
