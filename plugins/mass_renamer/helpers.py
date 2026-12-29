@@ -2,6 +2,7 @@
 """Helpers: the page to add, pause and remove helper bots and premium accounts (Admin Panel -> Mass Renamer -> Helpers).
 The work is done in helper/mass_renamer/helpers.py."""
 import asyncio
+import re
 import shutil
 
 import psutil
@@ -19,6 +20,15 @@ ASK = {
             "does the files over 2 GB, the bots do all others.\n\nThen make it an admin with “Edit messages” in the new channel.\n\n"
             "⚠️ A session text opens the whole account. Only use your own accounts.",
 }
+
+LOGIN = {"bot": r"(?<!\d)\d{6,}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])", "user": r"[A-Za-z0-9_-]{200,}={0,2}"}
+
+
+def login_in(text, kind):
+    """The token or session in a message, also in a whole message of @BotFather. Telegram apps turn __this__ into italic
+    and drop the underscores; text.markdown has them again."""
+    found = re.findall(LOGIN[kind], text.markdown) + re.findall(LOGIN[kind], text) if text else []
+    return max(found, key=len, default=None)
 
 
 async def helpers_page():
@@ -60,11 +70,12 @@ async def add_helper(bot, query):
     await query.answer()
 
     async def save(bot, message):
-        secret = (message.text or "").strip()
+        secret = login_in(message.text, kind)
         await message.delete()  # it is a login
         try:
             if not secret:
-                raise ValueError("Please send it as text.")
+                raise ValueError("I see no complete token in your message. It looks like 1234567890:AAabc… with 35 characters after the colon."
+                                 if kind == "bot" else "I see no complete session text in your message.")
             await helpers.add(kind, secret)
         except ValueError as e:
             return f"❌ {esc(e)}", keyboard([("🔁 Try Again", f"hl:add:{kind}"), ("✖️ Cancel", "hl")])

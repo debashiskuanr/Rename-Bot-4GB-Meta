@@ -8,7 +8,7 @@ import asyncio
 import logging
 
 from pyrogram import Client
-from pyrogram.errors import FloodWait
+from pyrogram.errors import AccessTokenExpired, AccessTokenInvalid, FloodWait
 
 from config import API_HASH, API_ID
 from helper import auto_worker, error_log
@@ -82,6 +82,9 @@ async def add(kind, secret):
         await client.start()
     except FloodWait as e:
         raise ValueError(f"Telegram asks to wait {e.value // 60 + 1} minutes.")
+    except (AccessTokenExpired, AccessTokenInvalid):
+        raise ValueError("The token is complete, but Telegram does not accept it. Most likely it was replaced by a newer one. "
+                         "Get the current one from @BotFather: /mybots → your bot → API Token.")
     except Exception as e:
         log.info("A new helper could not log in: %s", type(e).__name__)
         raise ValueError(f"The login did not work ({type(e).__name__}). Is the {'token' if kind == 'bot' else 'session text'} complete?")
