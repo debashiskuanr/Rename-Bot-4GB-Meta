@@ -12,6 +12,7 @@ finds the posts made while the bot was offline or the pipeline was off. The queu
 """
 import asyncio
 import functools
+import html
 import logging
 import os
 import re
@@ -207,7 +208,7 @@ def _pipe(pid):
 async def read_source(pid):
     """Put the posts after the last read one in the queue, in the order of the channel."""
     p = _pipe(pid)
-    if not p:
+    if not p or p.get("library"):  # helper/library.py fills its queue
         return
     source, last = p["source_id"], p["last_msg_id"]
     if last is None:
@@ -574,7 +575,7 @@ async def _process(job, workdir):
     original = sender_name or os.path.basename(path)
     if not split_ext(original)[1]:
         original += split_ext(os.path.basename(path))[1] or (".mp4" if msg.video else "")
-    new_filename = await file_name_for(pipe, owner, original, msg.caption, path)
+    new_filename = job.get("new_name") or await file_name_for(pipe, owner, original, msg.caption, path)
 
     # 4. Metadata: the new title and our text (stream copy, no re-encode). An empty text wipes everything old
     await qdb.set_stage(job["_id"], "cleaning metadata")
@@ -589,6 +590,9 @@ async def _process(job, workdir):
     else:
         if has_av(info):
             warning = "metadata could not be cleaned; uploaded with the original metadata"
+        if job.get("new_name"):  # it says .mkv, but the file is still what it was
+            new_filename = split_ext(new_filename)[0] + split_ext(original)[1]
+            final_path = os.path.join(out_dir, new_filename)
         os.replace(path, final_path)
     _check_cancel()
 
@@ -597,7 +601,9 @@ async def _process(job, workdir):
 
     # 6. Caption
     template = pipe["caption_template"] or owner.get("caption")
-    if template:
+    if job.get("new_caption"):
+        caption = f"<b>{literal(html.escape(job['new_caption'], False))}</b>"
+    elif template:
         caption = new_caption(template, {
             **file_details(new_filename.removeprefix(owner_tag(pipe, owner) or ""), sender_name, msg.caption, info),
             "filename": new_filename, "filesize": humanbytes(size),

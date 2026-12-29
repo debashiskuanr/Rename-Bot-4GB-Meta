@@ -157,6 +157,8 @@ async def clean_metadata(src, dst, title, tag_text="", info=None):
         language = (s["language"] or "").strip()
         if language and language.lower() != "und":
             cmd += [f"-metadata:s:{idx}", f"language={language}"]
+        if s["codec"] == "mov_text" and ext in MKV_LIKE:  # MP4 subtitles don't fit into MKV as they are
+            cmd += [f"-c:{idx}", "srt"]
         if s["type"] == "video" and tag_text:
             cmd += [f"-metadata:s:{idx}", f"title={tag_text}"]
         elif s["type"] in ("audio", "subtitle"):

@@ -1,0 +1,233 @@
+# helper/library.py
+"""Library: copies a prepared list of files from many channels into one new channel, in order, with new captions.
+
+Copying needs no download, but Telegram keeps the old file name. The files the admin chooses are really renamed:
+after they are copied, an Auto Rename job ("library") replaces them in the same post, so the order stays.
+
+The list is data/library.db. Table "files": n (the order), chat, msg, uid, title, year, name, caption, size, and the
+progress: new_id (the copy's post), error, rename (0 no, 1 chosen, 2 in the Auto Rename queue).
+Table "settings": dest_id, dest_title, owner_id, on, pid (of the Auto Rename job).
+"""
+import asyncio
+import html
+import logging
+import os
+import sqlite3
+import time
+from types import SimpleNamespace
+
+from pyrogram.enums import ParseMode
+from pyrogram.errors import FloodWait, RPCError
+
+from helper import auto_worker
+from helper import queue_db as qdb
+from helper.menus import esc
+from helper.name_cleaner import literal
+
+log = logging.getLogger("library")
+
+PATH = os.path.join("data", "library.db")
+PAUSE = 3          # seconds from one copy to the next: Telegram allows a bot about 20 posts a minute in one channel
+READ = 50          # posts read from the source channels at once
+MOST_ERRORS = 5    # errors in a row that stop the copying
+WAITING = "new_id is null and error is null"
+MOVIE = "name not like '%\\_part0__\\_%' escape '\\'"  # pieces of a cut file can't be renamed on their own
+
+_wake = asyncio.Event()
+_task = None
+
+
+# ------------------------------------------------------------------ the list
+
+def ready():
+    return os.path.exists(PATH)
+
+
+def sql(query, *values):
+    """Run one statement and return its rows."""
+    db = sqlite3.connect(PATH, timeout=30)
+    db.row_factory = sqlite3.Row
+    try:
+        with db:
+            return db.execute(query, values).fetchall()
+    finally:
+        db.close()
+
+
+def setting(key):
+    row = sql("select value from settings where key = ?", key)
+    return row[0][0] if row else None
+
+
+def save(**settings):
+    for key, value in settings.items():
+        sql("insert or replace into settings values (?, ?)", key, value)
+
+
+def install(path):
+    """Use this file as the list. Raises ValueError with a text for the user when it is no good."""
+    if ready() and sql("select 1 from files where new_id is not null limit 1"):
+        raise ValueError("Copying has already begun with the list I have, so I keep it.")
+    try:
+        db = sqlite3.connect(path)
+        try:
+            db.execute("select n, chat, msg, uid, title, year, name, caption, size, new_id, error, rename from files limit 1")
+            db.execute("select key, value from settings limit 1")
+        finally:
+            db.close()
+    except sqlite3.DatabaseError:
+        raise ValueError("This is not a library list.")
+    os.makedirs(os.path.dirname(PATH), exist_ok=True)
+    os.replace(path, PATH)
+
+
+def numbers():
+    row = sql("select count(*) as total, count(new_id) as done, count(error) as failed, "
+              "sum(rename > 0) as chosen from files")[0]
+    return dict(row)
+
+
+def find(text):
+    """The films and series whose new names have all these words, short titles first:
+    [{n, title, year, files, size, chosen}]"""
+    words = [w.replace("\\", "").replace("%", "").replace("_", "\\_") for w in text.split()][:8]
+    return sql(f"select min(n) as n, title, year, count(*) as files, sum(size) as size, sum(rename > 0) as chosen from files "
+               f"where {MOVIE}" + " and name like ? escape '\\'" * len(words) + " group by title, year order by length(title), n limit 30",
+               *(f"%{w}%" for w in words)) if words else []
+
+
+def files_of(n, text):
+    """The numbers of the files that find(text) counted for the film or series with the number n."""
+    film = sql("select title, year from files where n = ?", n)[0]
+    words = [w.replace("\\", "").replace("%", "").replace("_", "\\_") for w in text.split()][:8]
+    return [row[0] for row in sql(f"select n from files where title is ? and year is ? and {MOVIE}"
+                                  + " and name like ? escape '\\'" * len(words) + " order by n",
+                                  film["title"], film["year"], *(f"%{w}%" for w in words))]
+
+
+# ------------------------------------------------------------------ copying
+
+def start(bot):
+    global _task
+    _task = asyncio.create_task(_run(bot), name="library")
+
+
+async def stop():
+    if _task:
+        _task.cancel()
+        await asyncio.gather(_task, return_exceptions=True)
+
+
+def wake():
+    _wake.set()
+
+
+async def _run(bot):
+    while True:
+        try:
+            while ready() and setting("on") and await _copy_some(bot):
+                pass
+        except FloodWait as e:
+            log.info("Telegram asks to wait %s s", e.value)
+            await asyncio.sleep(e.value + 2)
+            continue
+        except Exception:  # for example, no connection
+            log.exception("The library copying had an error and goes on in a minute")
+            await asyncio.sleep(60)
+            continue
+        _wake.clear()
+        await _wake.wait()
+
+
+async def _copy_some(bot):
+    """Copy the next files. False when there is nothing left to do."""
+    rows = sql(f"select * from files where {WAITING} order by n limit {READ}")
+    if not rows:
+        save(on=None)
+        done = numbers()
+        await auto_worker.tell(setting("owner_id"), f"✅ <b>The library is finished</b>\n\n{done['done']:,} files copied, "
+                               f"{done['failed']:,} not copied.", [("📚 Library", "lib")])
+        return False
+    posts = {}
+    for chat in {row["chat"] for row in rows}:
+        for message in await bot.get_messages(chat, [row["msg"] for row in rows if row["chat"] == chat], replies=0):
+            posts[chat, message.id] = message
+    failed = []
+    for row in rows:
+        if not setting("on"):
+            return False
+        began = time.monotonic()
+        message = posts.get((row["chat"], row["msg"]))
+        media = message and not message.empty and auto_worker.media_of(message)
+        if not media or row["uid"] and media.file_unique_id != row["uid"]:
+            sql("update files set error = 'the source post is gone' where n = ?", row["n"])
+            continue
+        try:
+            sent = await _copy(bot, message, media, row)
+        except FloodWait:
+            raise
+        except RPCError as e:
+            failed.append(row["n"])
+            sql("update files set error = ? where n = ?", f"{type(e).__name__}: {e}"[:300], row["n"])
+            if len(failed) >= MOST_ERRORS:  # it is not about these files, so they get another turn
+                sql(f"update files set error = null where n in ({', '.join(map(str, failed))})")
+                save(on=None)
+                await auto_worker.tell(setting("owner_id"), f"⏸ <b>The library stopped</b>\n\n{MOST_ERRORS} files in a row could "
+                                       f"not be copied:\n<code>{esc(e)}</code>\n\nNo file is lost.", [("📚 Library", "lib")])
+                return False
+        else:
+            failed = []
+            sql("update files set new_id = ? where n = ?", sent.id, row["n"])
+            await queue_renames()
+        await asyncio.sleep(max(0, PAUSE - (time.monotonic() - began)))
+    return True
+
+
+async def _copy(bot, message, media, row):
+    caption = f"<b>{literal(html.escape(row['caption'], False))}</b>"
+    kept = {"caption": caption, "parse_mode": ParseMode.HTML, "reply_markup": None}
+    cover = message.video and message.video.video_cover
+    if cover:  # a plain copy would lose it
+        return await bot.send_video(setting("dest_id"), media.file_id, video_cover=cover.file_id, duration=media.duration,
+                                    width=media.width, height=media.height, supports_streaming=True, **kept)
+    return await message.copy(setting("dest_id"), **kept)
+
+
+# ------------------------------------------------------------------ renaming
+
+async def _pipeline():
+    """The Auto Rename job that replaces the chosen files in the new channel."""
+    pipe = setting("pid") and await qdb.get_pipeline(setting("pid"))
+    if not pipe:
+        fields = {"client": "user", "mode": "replace", "source_id": setting("dest_id"), "source_title": setting("dest_title"),
+                  "dest_id": None, "dest_title": None, "delete_source": False, "backup_id": None}
+        if not auto_worker._user or await auto_worker.missing_rights(fields):
+            fields["client"] = "bot"
+        pipe = await qdb.create_pipeline(setting("owner_id"), **fields, last_msg_id=None, library=True, enabled=True)
+        save(pid=pipe["pid"])
+        await auto_worker.reload_sources()
+    return pipe
+
+
+async def queue_renames():
+    """Put the chosen files that are copied already in the Auto Rename queue."""
+    rows = sql("select * from files where rename = 1 and new_id is not null order by n")
+    if not rows:
+        return
+    pipe = await _pipeline()
+    for row in rows:
+        post = SimpleNamespace(id=row["new_id"], chat=SimpleNamespace(id=setting("dest_id")))
+        media = SimpleNamespace(file_unique_id=row["uid"], file_name=row["name"], file_size=row["size"])
+        await qdb.enqueue(pipe, post, media, new_name=row["name"], new_caption=row["caption"])
+        sql("update files set rename = 2 where n = ?", row["n"])
+    auto_worker.wake()
+
+
+async def missing_rights():
+    """What this bot can't do in the source channels and the new one, in words. Empty when all is fine."""
+    missing = []
+    for row in sql("select distinct chat from files"):
+        missing += await auto_worker.missing_rights({
+            "client": "bot", "mode": "dest", "delete_source": False, "source_id": row["chat"], "source_title": f"Channel {row['chat']}",
+            "dest_id": setting("dest_id"), "dest_title": setting("dest_title"), "backup_id": None})
+    return list(dict.fromkeys(missing))
