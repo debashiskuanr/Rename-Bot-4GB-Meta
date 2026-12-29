@@ -2,13 +2,17 @@
 files that are too big for bots, the bots do all others. The file itself is done in helper/auto_worker.py."""
 import asyncio
 import logging
+import shutil
 
+import psutil
 from pymongo import ASCENDING, ReturnDocument
 
 from helper import auto_worker
 from helper import queue_db as qdb
 from helper.auto_worker import BOT_UPLOAD_LIMIT, PREMIUM_UPLOAD_LIMIT
+from helper.auto_worker import _name_of as name_of
 from helper.menus import esc
+from helper.progress import humanbytes
 
 log = logging.getLogger("helpers")
 
@@ -36,6 +40,16 @@ async def claim(worker, max_size, min_size=0):
 def add_helper(client, on=True):
     entry = workers[client.me.id] = {"client": client, "on": on, "state": "ready", "files": 0, "bytes": 0}
     entry["task"] = asyncio.create_task(_help(client, entry), name=f"helper-{client.name}")
+    log.info("Helper %s is connected (%s)%s", name_of(client), "bot, files up to 2 GB" if client.me.is_bot else
+             "Premium account, files over 2 GB" if client.me.is_premium else "account WITHOUT Premium, files up to 2 GB", "" if on else ", paused")
+
+
+def _state(client, entry, text):
+    """What the helper does now, for the Helpers page. The log gets it when it changes."""
+    if text != entry["state"]:
+        entry["state"] = text
+        if text != "working":  # the file has its own lines
+            log.info("Helper %s: %s", name_of(client), text)
 
 
 async def remove_helper(uid):
@@ -50,6 +64,7 @@ async def remove_helper(uid):
         if (await qdb.get_job(job["jid"]) or {}).get("status") == "running":  # not finished in the last moment
             await qdb.requeue(job["_id"])
     auto_worker.wake()
+    log.info("Helper %s is removed", name_of(entry["client"]))
 
 
 def big_helper():
@@ -57,8 +72,11 @@ def big_helper():
     return any(e["on"] and e["client"].me.is_premium for e in workers.values())
 
 
-def name_of(client):
-    return f"@{client.me.username}" if client.me.username else client.me.first_name
+async def server():
+    """The server's storage, memory and processor, in words."""
+    disk, memory = shutil.disk_usage("."), psutil.virtual_memory()
+    return (f"{humanbytes(disk.free)} of {humanbytes(disk.total)} storage free, {humanbytes(memory.available)} of "
+            f"{humanbytes(memory.total)} memory free, processor {await asyncio.to_thread(psutil.cpu_percent, 0.5):.0f}% busy")
 
 
 async def _claim_for(client):
@@ -74,7 +92,7 @@ async def _help(client, entry):
         try:
             pipe = next((p for p in auto_worker._pipes if p.get("library") and p["enabled"]), None)
             if not entry["on"] or not pipe or await qdb.is_paused():
-                entry["state"] = "paused" if not entry["on"] else "nothing to do"
+                _state(client, entry, "paused" if not entry["on"] else "nothing to do")
                 await auto_worker._sleep_or_wake(5)
                 continue
             if allowed != pipe["pid"]:
@@ -82,7 +100,7 @@ async def _help(client, entry):
                     await auto_worker._warm_peers(client)
                 missing = await auto_worker.missing_rights({**pipe, "client": "bot"}, client)
                 if missing:
-                    entry["state"] = "needs rights: " + ", ".join(missing)
+                    _state(client, entry, "needs rights: " + ", ".join(missing))
                     if not told:
                         await auto_worker.tell(
                             pipe["owner_id"], f"⏸ <b>Helper {esc(name_of(client))} waits</b>\n\n<b>It needs:</b>\n"
@@ -95,19 +113,20 @@ async def _help(client, entry):
                 full = await auto_worker._server_full()
                 job = None if full else await _claim_for(client)
             if not job:
-                entry["state"] = f"waits, the server's {full} is in use" if full else "nothing to do"
+                _state(client, entry, f"waits, the server's {full} is in use" if full else "nothing to do")
                 await auto_worker._sleep_or_wake(15)
                 continue
-            entry["state"] = "working"
+            _state(client, entry, "working")
             pause = await auto_worker._process_safely(job, client)
             if pause is None:  # an error: maybe the bot lost its rights
-                allowed, entry["state"] = None, "waits 1 min after an error"
+                allowed = None
+                _state(client, entry, "waits 1 min after an error")
                 await asyncio.sleep(60)  # a bot with a fault must not take one file after the other and fail them all
             elif not pause and (await qdb.get_job(job["jid"]) or {}).get("status") == "done":
                 entry["files"] += 1
                 entry["bytes"] += job["file_size"]
             elif pause:
-                entry["state"] = f"waits {pause // 60 + 1} min, Telegram or the full disk asks for it"
+                _state(client, entry, f"waits {pause // 60 + 1} min, Telegram or the full disk asks for it")
                 await asyncio.sleep(pause)
         except Exception:
             log.exception("The helper %s had an error and starts again", client.name)

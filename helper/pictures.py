@@ -71,7 +71,10 @@ async def prepare_pictures(client, media, path, s, folder, own_photo_client=None
                 account, file_id = sources[name]
                 picture = file_id and await account.download_media(file_id, file_name=target)
             if picture:
-                return await asyncio.to_thread(_make_both, picture, s, folder)
+                pair = await asyncio.to_thread(_make_both, picture, s, folder)
+                log.info("Picture for %s: %s", os.path.basename(path), f"the poster {poster}" if name == "poster" else
+                         "a screenshot" if name == "frame" else f"its {name}")
+                return pair
         except Exception as e:
             log.warning("Could not use the %s: %s", name, e)
     return None, None

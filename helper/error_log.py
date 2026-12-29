@@ -44,7 +44,7 @@ class ErrorLog(logging.Handler):
     def __init__(self):
         super().__init__(logging.INFO)
         self.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
-        self.lines = deque(maxlen=300)  # the last lines of the log
+        self.lines = deque(maxlen=2000)  # the last lines of the log
         self.errors = {}                # where it went wrong -> the error, how often since the last message, when that was
 
     def emit(self, record):

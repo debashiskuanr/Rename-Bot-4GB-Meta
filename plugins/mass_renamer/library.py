@@ -86,6 +86,7 @@ async def ask_list(bot, query):
             if os.path.getsize(path) != message.document.file_size:
                 raise ValueError("The list did not arrive completely. Please send it again.")
             await asyncio.to_thread(library.install, path)
+            log.info("The list is saved: %s files", library.numbers()["total"])
         except Exception as e:
             if not isinstance(e, ValueError):  # that one is a text for the admin
                 log.exception("The list could not be used")
@@ -143,6 +144,7 @@ async def ask_start_over(bot, query):
 async def switch_library(bot, query):
     action, problem = query.matches[0].group(1), ""
     await query.answer()
+    log.info("The admin pressed: %s", {"on": "start copying", "off": "stop copying", "again": "try the failed again"}[action])
     if action == "off":
         library.save(on=None)
     elif action == "again":
@@ -194,6 +196,7 @@ async def choose_all(bot, query):
                           keyboard([("✅ Yes, all files", "lib:all:yes"), ("✖️ Cancel", "lib")]))
     await query.answer(f"{left['files']:,} files chosen")
     await asyncio.to_thread(library.choose_all)
+    log.info("The admin chose all files: %s", left["files"])
     await library.queue_renames()
     await show(query.message, *await library_page())
 

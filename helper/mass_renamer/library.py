@@ -32,6 +32,7 @@ PATH = os.path.join("data", "library.db")
 PAUSE = 3          # seconds from one copy to the next: Telegram allows a bot about 20 posts a minute in one channel
 READ = 50          # posts read from the source channels at once
 QUEUE = 200        # files that wait in the Auto Rename queue at once; the database is too small for all
+REPORT_EVERY = 60  # seconds between status lines in the log
 FEED_EVERY = 30    # seconds between looks whether the queue needs more files
 MOST_ERRORS = 5    # errors in a row that stop the copying
 WAITING = "new_id is null and error is null"
@@ -131,7 +132,8 @@ def choose_all():
 def start(bot):
     if ready():
         _upgrade()
-    _tasks.extend([asyncio.create_task(_run(bot), name="library"), asyncio.create_task(_feed(), name="library-feed")])
+    _tasks.extend([asyncio.create_task(_run(bot), name="library"), asyncio.create_task(_feed(), name="library-feed"),
+                   asyncio.create_task(_report(), name="library-report")])
 
 
 async def stop():
@@ -157,6 +159,7 @@ async def start_over(bot):
         await asyncio.to_thread(sql, "update files set new_id = null, error = null, rename = 0 "
                                      "where new_id is not null or error is not null or rename > 0")
         sql("delete from settings")
+        log.info("Start over: the progress, the chosen files and the new channel are cleared")
     finally:
         start(bot)
 
@@ -171,7 +174,7 @@ async def _run(bot):
             while ready() and setting("on") and await _copy_some(bot):
                 pass
         except FloodWait as e:
-            log.info("Telegram asks to wait %s s", e.value)
+            log.info("Copying: Telegram asks to wait %s s", e.value)
             await asyncio.sleep(e.value + 2)
             continue
         except Exception:  # for example, no connection
@@ -188,6 +191,7 @@ async def _copy_some(bot):
     if not rows:
         save(on=None)
         done = numbers()
+        log.info("Copying is finished: %s copied, %s not copied", done["done"], done["failed"])
         await auto_worker.tell(setting("owner_id"), f"✅ <b>The copying is finished</b>\n\n{done['done']:,} files copied, "
                                f"{done['failed']:,} not copied.", [("🚚 Mass Renamer", "lib")])
         return False
@@ -204,6 +208,7 @@ async def _copy_some(bot):
         media = message and not message.empty and auto_worker.media_of(message)
         if not media or row["uid"] and media.file_unique_id != row["uid"]:
             sql("update files set error = 'the source post is gone' where n = ?", row["n"])
+            log.warning("Not copied, file %s: the source post %s in %s is gone (%s)", row["n"], row["msg"], row["chat"], row["name"])
             continue
         try:
             sent = await _copy(bot, message, media, row)
@@ -211,6 +216,7 @@ async def _copy_some(bot):
             raise
         except RPCError as e:
             failed.append(row["n"])
+            log.warning("Not copied, file %s: %s (%s)", row["n"], e, row["name"])
             sql("update files set error = ? where n = ?", f"{type(e).__name__}: {e}"[:300], row["n"])
             if len(failed) >= MOST_ERRORS:  # it is not about these files, so they get another turn
                 sql(f"update files set error = null where n in ({', '.join(map(str, failed))})")
@@ -221,6 +227,7 @@ async def _copy_some(bot):
         else:
             failed = []
             sql("update files set new_id = ? where n = ?", sent.id, row["n"])
+            log.info("Copied file %s to post %s: %s", row["n"], sent.id, row["name"])
             await queue_renames()
         await asyncio.sleep(max(0, PAUSE - (time.monotonic() - began)))
     return True
@@ -267,6 +274,8 @@ async def queue_renames():
         media = SimpleNamespace(file_unique_id=row["uid"], file_name=row["name"], file_size=row["size"])
         await qdb.enqueue(pipe, post, media, new_name=row["name"], new_caption=row["caption"], poster=row["poster"])
         sql("update files set rename = 2 where n = ?", row["n"])
+    if len(rows) > 1:  # not after every single copy
+        log.info("%s more files wait for a helper now", len(rows))
     auto_worker.wake()
 
 
@@ -279,6 +288,23 @@ async def _feed():
         except Exception:  # for example, no connection
             log.exception("Could not fill the rename queue, next try soon")
         await asyncio.sleep(FEED_EVERY)
+
+
+async def _report():
+    """A status line in the log every minute, while there is work."""
+    while True:
+        await asyncio.sleep(REPORT_EVERY)
+        try:
+            if not ready() or not (setting("on") or auto_worker.current_jobs()):
+                continue
+            n, pid = await asyncio.to_thread(numbers), setting("pid")
+            jobs = await qdb.counts(pid=pid) if pid else {"done": 0, "queued": 0, "failed": 0}
+            helpers = [entry for entry in worker.workers.values() if entry["on"]]
+            log.info("STATUS copied %s of %s (%s errors) | renamed %s of %s chosen, %s waiting, %s failed | %s of %s helpers work | %s",
+                     n["done"], n["total"], n["failed"], jobs["done"], n["chosen"], jobs["queued"], jobs["failed"],
+                     sum(entry["state"] == "working" for entry in helpers), len(helpers), await worker.server())
+        except Exception:  # for example, no connection
+            log.exception("Could not write the status")
 
 
 async def missing_rights():

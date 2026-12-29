@@ -71,7 +71,6 @@ async def download_thumb(client, message):
 # ------------------- GET COVER FUNCTION LOGIC ------------------- #
 async def download_cover(client, message):
     try:
-        print("This is in Download cover , Message object :: \n",message)
         replied = message.reply_to_message
         if not replied or not replied.media:
             return await message.answer("⚠️ Please reply to a media file first.")

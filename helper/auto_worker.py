@@ -43,6 +43,7 @@ WORK_ROOT = os.path.join("downloads", "auto")
 BOT_UPLOAD_LIMIT = 2_090_000_000          # bots can't upload more than ~2GB
 PREMIUM_UPLOAD_LIMIT = 4_190_000_000      # Telegram Premium accounts: 4GB
 PROGRESS_SAVE_INTERVAL = 10               # seconds between progress writes to MongoDB
+LOG_EVERY = 30                            # seconds between progress lines in the log
 READ_SIZE = 100                           # posts read from a source at once
 SETTLE = 2                                # seconds to wait for more posts that come in together
 LOOK_EVERY = 300                          # seconds between looks for posts that Telegram did not announce
@@ -464,14 +465,31 @@ async def _sleep_or_wake(seconds):
         pass
 
 
+def _note(job, text, *values):
+    """One line in the log about this file: its number, who works on it, and what happens."""
+    helper = _running[job["jid"]]["helper"]
+    log.info("#%s %s: " + text, job["jid"], _name_of(helper) if helper else "main worker", *values)
+
+
+def _name_of(client):
+    return f"@{client.me.username}" if client.me.username else client.me.first_name
+
+
+def _took(began):
+    minutes, seconds = divmod(round(time.time() - began), 60)
+    return f"{minutes} min {seconds} s" if minutes else f"{seconds} s"
+
+
 async def _process_safely(job, helper=None):
     """Returns the seconds that the helper bot must wait now, or None after an error."""
     _running[job["jid"]] = {"job": job, "cancel": False, "need": 0, "helper": helper}
     workdir = os.path.join(WORK_ROOT, str(job["jid"]))
     try:
+        _note(job, "takes %s (%s), try %s", job.get("new_name") or job.get("file_name"), humanbytes(job.get("file_size")), job.get("attempts", 0) + 1)
         await _process(job, workdir, helper)
         return 0
     except DiskFull:
+        _note(job, "waits, the files of the others need the storage")
         await qdb.requeue(job["_id"], delay_seconds=60)
         return 60
     except FloodWait as e:
@@ -484,6 +502,7 @@ async def _process_safely(job, helper=None):
         await qdb.requeue(job["_id"], delay_seconds=e.value + 5)
         await qdb.skip_deleted()  # its pipeline may be gone by now
     except Skipped as e:
+        _note(job, "skipped, %s", e)
         await qdb.mark(job["_id"], "skipped", str(e))
         return 0
     except asyncio.CancelledError:
@@ -493,6 +512,7 @@ async def _process_safely(job, helper=None):
         final = isinstance(e, PermanentError)
         error = str(e) if final else f"{type(e).__name__}: {e}"
         pipe = await qdb.get_pipeline(job["pid"])
+        _note(job, "ERROR %s", error)
         if not pipe:
             await qdb.mark(job["_id"], "skipped", "deleted in Auto Rename")
         elif not helper and await _paused_without_rights(pipe) or helper and await _lost_rights(pipe, helper):
@@ -526,7 +546,7 @@ async def _notify_failure(job, error):
 # ------------------------------------------------------------------ the actual job
 
 def _progress_cb(job, stage, client):
-    last = {"t": 0.0}
+    last = {"t": 0.0, "log": time.time()}
     began = time.time()
 
     async def cb(current, total):
@@ -537,6 +557,9 @@ def _progress_cb(job, stage, client):
         if t - last["t"] >= PROGRESS_SAVE_INTERVAL or current == total:
             last["t"] = t
             await qdb.set_stage(job["_id"], stage, current * 100 / max(total, 1))
+        if t - last["log"] >= LOG_EVERY:
+            last["log"] = t
+            _note(job, "%s of %s", _running[job["jid"]]["now"], humanbytes(total))
     return cb
 
 
@@ -548,6 +571,7 @@ async def _with_floodwait(make_call, retries=3, longest=None):
         except FloodWait as e:
             if attempt == retries - 1 or longest and e.value > longest:
                 raise
+            log.warning("Telegram asks to wait %s s, then it goes on", e.value)
             await asyncio.sleep(e.value + 2)
 
 
@@ -598,6 +622,7 @@ async def _process(job, workdir, helper=None):
     if size > limit:
         raise PermanentError(f"File is {humanbytes(size)}; this account can upload at most {humanbytes(limit)}")
 
+    started = time.time()
     os.makedirs(workdir, exist_ok=True)
     need = int(size * 2.2) + 300 * 1024 * 1024  # original + cleaned copy + headroom
     free = shutil.disk_usage(workdir).free
@@ -633,6 +658,8 @@ async def _process(job, workdir, helper=None):
     if os.path.getsize(path) != size:  # Telegram can end a download early without an error
         raise RuntimeError(f"Only {humanbytes(os.path.getsize(path)) or '0 B'} of {humanbytes(size)} were downloaded")
 
+    _note(job, "downloaded %s in %s (%s/s)", humanbytes(size), _took(started), humanbytes(size / max(time.time() - started, 1)))
+
     # 3. Name
     await qdb.set_stage(job["_id"], "making the new name")
     owner = await asyncio.to_thread(find_one, pipe["owner_id"]) or {}
@@ -645,6 +672,7 @@ async def _process(job, workdir, helper=None):
     await qdb.set_stage(job["_id"], "cleaning metadata")
     tag_text = pipe["metadata_text"] if pipe["metadata_text"] is not None else (owner.get("metadata_code") or "")
     info = await probe(path)
+    began = time.time()
     out_dir = os.path.join(workdir, "out")
     os.makedirs(out_dir, exist_ok=True)
     final_path = os.path.join(out_dir, new_filename.replace(":", ""))  # Windows can't save a name with ":"
@@ -658,6 +686,7 @@ async def _process(job, workdir, helper=None):
             new_filename = split_ext(new_filename)[0] + split_ext(original)[1]
             final_path = os.path.join(out_dir, new_filename)
         os.replace(path, final_path)
+    _note(job, "%s in %s, new name %s", warning or "metadata cleaned", _took(began), new_filename)
     _running[job["jid"]]["need"] = 0  # all is written, the space it does not need is for the others
     _check_cancel(job)
 
@@ -695,6 +724,8 @@ async def _process(job, workdir, helper=None):
     if kind == "video":
         file.update(video_cover=cover, width=info["width"], height=info["height"], supports_streaming=True)
     upload = _replace if replace else _send
+    _note(job, "uploads as %s%s, %s", kind, " into the same post" if replace else "", "with a new thumbnail" if thumb else "WITHOUT a thumbnail")
+    began = time.time()
     sent = await _with_floodwait(lambda: upload(
         client, msg, pipe["dest_id"], kind, final_path, file, _progress_cb(job, "uploading", client)), longest=longest)
     if not sent:
@@ -702,7 +733,7 @@ async def _process(job, workdir, helper=None):
         raise RuntimeError("Upload failed")
     await qdb.finish(job["_id"], sent.id, new_filename, warning)
     count_rename(size)
-    log.info("Job #%s done -> %s", job["jid"], new_filename)
+    _note(job, "DONE in %s, upload %s (%s/s): %s %s", _took(started), _took(began), humanbytes(size / max(time.time() - began, 1)), new_filename, sent.link)
     if warning:
         await tell(pipe["owner_id"], f"⚠️ <b>Renamed, but its old metadata could not be removed</b> · Auto Rename #{pipe['pid']}\n\n"
                                      f"<a href=\"{sent.link}\">{esc(new_filename)}</a>")

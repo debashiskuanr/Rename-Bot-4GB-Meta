@@ -15,7 +15,9 @@ from helper.error_log import error_log
 # Set up logging
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s - %(levelname)s - %(message)s"
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    datefmt="%d %b %H:%M:%S",
+    force=True,  # an imported module has set a format without the time already
 )
 logging.getLogger("pyrogram").setLevel(logging.ERROR)
 logging.getLogger().addHandler(error_log)

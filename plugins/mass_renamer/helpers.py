@@ -1,11 +1,8 @@
 # plugins/helpers.py
 """Helpers: the page to add, pause and remove helper bots and premium accounts (Admin Panel -> Mass Renamer -> Helpers).
 The work is done in helper/mass_renamer/helpers.py."""
-import asyncio
 import re
-import shutil
 
-import psutil
 from pyrogram import Client, filters
 
 from config import ADMINS
@@ -37,10 +34,7 @@ async def helpers_page():
             "premium": e["client"].me.is_premium} for uid, e in worker.workers.items() if uid in helpers._taken]
     text = ("<b>🤖 Helpers</b>\n\nThe main bot is the manager and gives out the files. "
             "The helpers download and upload them, all at the same time.\n")
-    disk, memory = shutil.disk_usage("."), psutil.virtual_memory()
-    text += (f"\n🖥 <b>Server:</b> {humanbytes(disk.free)} of {humanbytes(disk.total)} storage free, "
-             f"{humanbytes(memory.available)} of {humanbytes(memory.total)} memory free, "
-             f"processor {await asyncio.to_thread(psutil.cpu_percent, 0.5):.0f}% busy\n")
+    text += f"\n🖥 <b>Server:</b> {await worker.server()}\n"
     for doc in own + docs:
         entry = worker.workers.get(doc["_id"], {"files": 0, "bytes": 0})
         text += (f"\n{'🤖' if doc['bot'] else '💎' if doc['premium'] else '👤'} <b>{esc(doc['name'])}</b>: "
