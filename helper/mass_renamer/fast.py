@@ -20,10 +20,9 @@ log = logging.getLogger("helpers")
 
 MB = 1024 * 1024
 DOWN = 4             # parts of 1 MB that are downloaded at once
-EXTRA_DOWN = 8       # the same for an extra fast helper, over all its connections
 UP = 8               # parts of 512 KB that are uploaded at once (Kurigram: 4)
 EXTRA_UP = 16        # the same for an extra fast helper, over all its connections
-CONNECTIONS = 4      # for each file of an extra fast helper; one alone reached 4.5 MB/s at most
+CONNECTIONS = 4      # for each upload of an extra fast helper; one alone reached 4.5 MB/s at most
 UP_PART = MB // 2
 SMALL = 10 * MB      # smaller files go the normal way: Telegram wants them in another form
 LONGEST_WAIT = 30    # seconds; for a longer one the file goes back in the queue
@@ -66,15 +65,6 @@ class FastClient(Client):
             tries += 1
         raise RuntimeError("Telegram sent a wrong part of the file")
 
-    async def _connections(self, dc_id):
-        """The connections for one file. An extra fast helper opens more; all but the first are closed after the file."""
-        sessions = [await self.get_session(dc_id, is_media=True)]
-        if self.fast > 1:  # the others use the key of the first one, so they need no login of their own
-            more = await asyncio.gather(*(self.get_session(dc_id, is_media=True, temporary=True, export_authorization=False)
-                                          for _ in range(CONNECTIONS - 1)), return_exceptions=True)
-            sessions += [session for session in more if not isinstance(session, BaseException)]
-        return sessions
-
     async def get_file(self, file_id, file_size=0, limit=0, offset=0, progress=None, progress_args=()):
         if (not self.fast or file_size <= SMALL or limit or offset
                 or file_id.file_type not in (FileType.VIDEO, FileType.DOCUMENT, FileType.AUDIO)):
@@ -82,33 +72,27 @@ class FastClient(Client):
                 yield chunk
             return
         async with self.get_file_semaphore:
-            began, sessions = time.monotonic(), await self._connections(file_id.dc_id)
+            session = await self.get_session(file_id.dc_id, is_media=True)
             location = raw.types.InputDocumentFileLocation(id=file_id.media_id, access_hash=file_id.access_hash,
                                                            file_reference=file_id.file_reference,
                                                            thumb_size=file_id.thumbnail_size)
-            window = SimpleNamespace(size=EXTRA_DOWN if len(sessions) > 1 else DOWN, slowed=-60, kind="download")
-            parts, start, done = deque(), 0, 0  # parts: the parts in their order, each with its connection
+            window, parts, start, done = SimpleNamespace(size=DOWN, slowed=-60, kind="download"), deque(), 0, 0
             try:
                 while done < file_size:
                     while start < file_size and len(parts) < window.size:
-                        size, busy = min(MB, file_size - start), [used for part, used in parts if not part.done()]
-                        session = min(sessions, key=busy.count)
-                        part = asyncio.create_task(self._part(
+                        size = min(MB, file_size - start)
+                        parts.append(asyncio.create_task(self._part(
                             session, raw.functions.upload.GetFile(location=location, offset=start, limit=MB),
-                            lambda a, size=size: isinstance(a, raw.types.upload.File) and len(a.bytes) == size, window))
-                        parts.append((part, session))
+                            lambda a, size=size: isinstance(a, raw.types.upload.File) and len(a.bytes) == size, window)))
                         start += MB
-                    chunk = (await parts[0][0]).bytes
+                    chunk = (await parts[0]).bytes
                     parts.popleft()
                     yield chunk
                     done += len(chunk)
                     if progress:
                         await progress(done, file_size, *progress_args)
             finally:
-                await _cancel([part for part, _ in parts])
-                await asyncio.gather(*(session.stop() for session in sessions[1:]), return_exceptions=True)
-            log.info("Helper %s: downloaded %s with %s/s over %s connection(s)", name_of(self), humanbytes(file_size),
-                     humanbytes(file_size / max(time.monotonic() - began, 1)), len(sessions))
+                await _cancel(parts)
 
     async def save_file(self, path, file_id=None, file_part=0, progress=None, progress_args=()):
         size = os.path.getsize(path) if isinstance(path, str) else 0
@@ -116,7 +100,11 @@ class FastClient(Client):
             return await super().save_file(path, file_id, file_part, progress, progress_args)
         async with self.save_file_semaphore:
             began, dc_id = time.monotonic(), await self.storage.dc_id()
-            sessions = await self._connections(dc_id)
+            sessions = [await self.get_session(dc_id, is_media=True)]
+            if self.fast > 1:
+                more = await asyncio.gather(*(self.get_session(dc_id, is_media=True, temporary=True)
+                                              for _ in range(CONNECTIONS - 1)), return_exceptions=True)
+                sessions += [session for session in more if not isinstance(session, BaseException)]
             number, total = self.rnd_id(), -(-size // UP_PART)
             window = SimpleNamespace(size=EXTRA_UP if len(sessions) > 1 else UP, slowed=-60, kind="upload")
             parts, asked, done = {}, 0, 0  # parts: the running part -> its connection

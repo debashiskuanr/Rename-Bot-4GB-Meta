@@ -39,7 +39,7 @@ async def helpers_page():
     text = ("<b>🤖 Helpers</b>\n\nThe main bot is the manager and gives out the files. "
             "The helpers download and upload them, all at the same time.\n\n"
             "⚡ Fast: the helper transfers several parts of a file at once.\n"
-            "🚀 Extra fast: it also uses several connections for each file. Try it with one helper first.\n")
+            "🚀 Extra fast: it also uses several connections for each upload. Try it with one helper first.\n")
     text += f"\n🖥 <b>Server:</b> {await worker.server()}\n"
     for doc in own + docs:
         entry = worker.workers.get(doc["_id"], {"files": 0, "bytes": 0})
