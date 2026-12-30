@@ -4,6 +4,7 @@ The file itself is done in helper/auto_worker.py."""
 import asyncio
 import logging
 import shutil
+from collections import deque
 
 import psutil
 from pymongo import ASCENDING, ReturnDocument
@@ -18,6 +19,10 @@ from helper.progress import humanbytes
 log = logging.getLogger("helpers")
 
 RIGHTS_EVERY = 300  # seconds between looks whether a helper got its missing rights
+NEEDS_CPU = 85      # percent busy over the last 5 minutes, from then on the server needs more processor cores
+AWS_TAKES = 5       # percent of the processor that AWS takes away over the last 5 minutes, then it slows the server down
+
+_measured = deque(maxlen=6)  # the processor's times of the last 5 minutes, one look per minute
 
 # Telegram ID -> {"client", "task", "on", "state": what it does, "files", "bytes": done since the start, "busy": files in
 # work, "rests": why it takes no file now, "allowed": the Auto Rename job it has the rights for}
@@ -92,6 +97,34 @@ async def server():
     disk, memory = shutil.disk_usage("."), psutil.virtual_memory()
     return (f"{humanbytes(disk.free)} of {humanbytes(disk.total)} storage free, {humanbytes(memory.available)} of "
             f"{humanbytes(memory.total)} memory free, processor {await asyncio.to_thread(psutil.cpu_percent, 0.5):.0f}% busy")
+
+
+def measure():
+    """Note the processor's times. Called once a minute."""
+    times = psutil.cpu_times()
+    total = sum(times) - getattr(times, "guest", 0) - getattr(times, "guest_nice", 0)  # user and nice have these already
+    taken = getattr(times, "steal", 0)
+    _measured.append((total, total - times.idle - getattr(times, "iowait", 0) - taken, taken))
+
+
+def load():
+    """How busy the processor was in the last 5 minutes and how much of it AWS took away, in percent.
+    None in the first 5 minutes."""
+    if len(_measured) < _measured.maxlen:
+        return None
+    total, busy, taken = (new - old for old, new in zip(_measured[0], _measured[-1]))
+    return busy * 100 / total, taken * 100 / total
+
+
+def warning():
+    """What the server has too little of, in words, or None."""
+    busy, taken = load() or (0, 0)
+    if taken >= AWS_TAKES:
+        return (f"AWS slows the server down: it took away {taken:.0f}% of the processor in the last 5 minutes. "
+                "Set the CPU credits to Unlimited, or use a server type without credits.")
+    if busy >= NEEDS_CPU:
+        return f"The server needs more CPU cores: the processor was {busy:.0f}% busy in the last 5 minutes."
+    return None
 
 
 async def _claim_for(client):

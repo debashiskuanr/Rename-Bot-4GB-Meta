@@ -102,7 +102,10 @@ async def live_page(page=0, over=False):
     for state in sorted(set(states) - {"working", "ready"}):
         text += f"   {states.count(state)}: {esc(state, 100)}\n"
     text += await _all_together()
-    text += f"<b>Server</b> → {await worker.server()}\n\n"
+    text += f"<b>Server</b> → {await worker.server()}\n"
+    if warning := worker.warning():
+        text += f"⚠️ <b>{esc(warning)}</b>\n"
+    text += "\n"
     text += "<i>⏸ It stopped updating. Tap Go on.</i>" if over else f"<i>Updates every {EVERY} seconds</i>"
     return text, keyboard(
         [("◀️", f"lib:live:{(page - 1) % pages}"), (f"{page + 1} of {pages}", f"lib:live:{page}"),

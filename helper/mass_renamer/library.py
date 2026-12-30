@@ -295,14 +295,19 @@ async def _report():
     while True:
         await asyncio.sleep(REPORT_EVERY)
         try:
+            worker.measure()
             if not ready() or not (setting("on") or auto_worker.current_jobs()):
                 continue
             n, pid = await asyncio.to_thread(numbers), setting("pid")
             jobs = await qdb.counts(pid=pid) if pid else {"done": 0, "queued": 0, "failed": 0}
             helpers = [entry for entry in worker.workers.values() if entry["on"]]
-            log.info("STATUS copied %s of %s (%s errors) | renamed %s of %s chosen, %s waiting, %s failed | %s of %s helpers work | %s",
+            load = worker.load()
+            log.info("STATUS copied %s of %s (%s errors) | renamed %s of %s chosen, %s waiting, %s failed | %s of %s helpers work | %s%s",
                      n["done"], n["total"], n["failed"], jobs["done"], n["chosen"], jobs["queued"], jobs["failed"],
-                     sum(entry["state"] == "working" for entry in helpers), len(helpers), await worker.server())
+                     sum(entry["state"] == "working" for entry in helpers), len(helpers), await worker.server(),
+                     ", in the last 5 min %.0f%% busy and %.0f%% taken by AWS" % load if load else "")
+            if warning := worker.warning():
+                log.warning("⚠️ %s", warning)
         except Exception:  # for example, no connection
             log.exception("Could not write the status")
 
