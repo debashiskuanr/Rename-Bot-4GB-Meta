@@ -4,6 +4,8 @@ import asyncio
 import json
 import logging
 import os
+import re
+from xml.etree import ElementTree
 
 from helper.name_cleaner import has_ad
 
@@ -103,10 +105,92 @@ def has_av(info):
     return any(s["type"] in ("video", "audio") for s in info["streams"])
 
 
+def _is_old(key, value, ours):
+    """Is this old tag an ad, or another version of one that we write ("title-eng")?"""
+    return has_ad(f"{key} {value}") or key.split("-")[0].lower() in ours
+
+
 def _without_ads(option, tags, ours):
     """ffmpeg options that take ads out of the old tags, and other versions of the ones we write ("title-eng")."""
     return [part for key, value in tags.items() if key.lower() not in ours
-            and (has_ad(f"{key} {value}") or key.split("-")[0].lower() in ours) for part in (option, f"{key}=")]
+            and _is_old(key, value, ours) for part in (option, f"{key}=")]
+
+
+def _write_tags(path, tags):
+    """The file with tags that mkvpropedit reads."""
+    root = ElementTree.Element("Tags")
+    tag = ElementTree.SubElement(root, "Tag")
+    for key, value in tags.items():
+        name, language = re.fullmatch(r"(.+?)(?:-([a-z]{3}))?", key, re.S).groups()
+        simple = ElementTree.SubElement(tag, "Simple")
+        for part, text in (("Name", name.upper()), ("String", value), ("TagLanguage", language or "und")):
+            ElementTree.SubElement(simple, part).text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", text)
+    ElementTree.ElementTree(root).write(path, encoding="utf-8", xml_declaration=True)
+
+
+def _is_complete(path):
+    """Is nothing missing at the end of this MKV file? It has two parts, and each one starts with its length."""
+    with open(path, "rb") as file:
+        for part in (b"\x1a\x45\xdf\xa3", b"\x18\x53\x80\x67"):  # the header, then all the rest
+            if file.read(4) != part:
+                return False
+            first = file.read(1)[0]
+            more = 8 - first.bit_length()  # so many bytes of the length come after the first one
+            file.seek(int.from_bytes(bytes([first & 0x7F >> more]) + file.read(more), "big"), os.SEEK_CUR)
+        return file.tell() <= os.path.getsize(path)
+
+
+async def edit_metadata(src, dst, title, tag_text, info):
+    """The same as clean_metadata() with a tag_text, but inside an MKV file: nothing is copied, so the disk has almost
+    no work. src becomes dst. Returns False when the file needs clean_metadata(); src is still there then."""
+    streams = [s for s in info["streams"] if s["type"] not in ("cover", "attachment")]
+    attached = [s for s in info["streams"] if s["type"] in ("cover", "attachment")]
+    if not tag_text or not info["duration"] or os.path.splitext(dst)[1].lower() not in MKV_LIKE \
+            or any(has_ad(f"{key} {value}") for s in attached for key, value in s["tags"].items()):
+        return False
+    folder = os.path.dirname(dst)
+    files = [os.path.join(folder, name) for name in ("options.json", "tags.xml")]
+    try:
+        code, out, _ = await run(["mkvmerge", "-J", src])
+        found = json.loads(out.decode(errors="ignore")) if code == 0 else {}
+        tracks = found.get("tracks", [])
+        if found.get("container", {}).get("type") != "Matroska" or not _is_complete(src) \
+                or [t["type"].replace("subtitles", "subtitle") for t in tracks] != [s["type"] for s in streams]:
+            return False
+
+        ours = {"title": title, "comment": tag_text, "artist": tag_text, "author": tag_text}
+        left_out = {**ours, "encoder": "", "creation_time": ""}  # the last two are not tags in the file
+        tags = {key: value for key, value in info["tags"].items() if not _is_old(key, value, left_out)}
+        _write_tags(files[1], {**tags, "comment": tag_text, "artist": tag_text, "author": tag_text})
+        options = [src, "--tags", f"global:{files[1]}", "--edit", "info", "--set", f"title={title}",
+                   "--set", "muxing-application=Lavf", "--set", "writing-application=Lavf"]  # as ffmpeg writes them
+        if any(map(has_ad, info["chapters"])):
+            options += ["--chapters", ""]
+        for track, s in zip(tracks, streams):
+            number = track["properties"]["number"]
+            name = " - ".join(p for p in (s["type"] != "video" and lang_name(s["language"]), tag_text) if p)
+            options += ["--edit", f"track:@{number}", "--set", f"name={name}"]
+            old = {key: value for key, value in s["tags"].items() if key.lower() not in ("title", "language")}
+            if any(_is_old(key, value, ["title"]) for key, value in old.items()):
+                files.append(os.path.join(folder, f"tags{number}.xml"))
+                _write_tags(files[-1], {key: value for key, value in old.items() if not _is_old(key, value, ["title"])})
+                options += ["--tags", f"track:@{number}:{files[-1]}"]
+        with open(files[0], "w", encoding="utf-8") as file:  # in a file, every language works on every server
+            json.dump(options, file)
+        code, out, _ = await run(["mkvpropedit", f"@{files[0]}"])
+        after = await probe(src)
+        if code not in (0, 1) or after["tags"].get("title") != title or after["duration"] != info["duration"] \
+                or [(s["type"], s["codec"]) for s in after["streams"]] != [(s["type"], s["codec"]) for s in info["streams"]]:
+            log.warning("The metadata of %s could not be changed in place: %s", src, out.decode(errors="ignore")[-300:])
+            return False
+    except FileNotFoundError:  # MKVToolNix is not installed
+        return False
+    finally:
+        for path in files:
+            if os.path.exists(path):
+                os.remove(path)
+    os.replace(src, dst)
+    return True
 
 
 async def _in_order(path):

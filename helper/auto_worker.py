@@ -30,7 +30,7 @@ from pyrogram.types import InputMediaAudio, InputMediaDocument, InputMediaVideo
 from helper import queue_db as qdb
 from helper.database import count_rename, find_one
 from helper.ffmpeg import ai_rename_file
-from helper.media_tools import clean_metadata, has_av, probe
+from helper.media_tools import clean_metadata, edit_metadata, has_av, probe
 from helper.menus import STYLE, esc, keyboard
 from helper.name_cleaner import literal, render_name, safe_name, split_ext
 from helper.pictures import picture_settings, prepare_pictures
@@ -696,14 +696,19 @@ async def _process(job, workdir, helper=None):
     os.makedirs(out_dir, exist_ok=True)
     final_path = os.path.join(out_dir, new_filename.replace(":", ""))  # Windows can't save a name with ":"
     warning = None
-    cleaned = has_av(info) and await clean_metadata(path, final_path, split_ext(new_filename)[0], tag_text, info)
-    if cleaned and os.path.getsize(final_path) > (limit if limit == PREMIUM_UPLOAD_LIMIT else BOT_REAL_LIMIT):
+    most = limit if limit == PREMIUM_UPLOAD_LIMIT else BOT_REAL_LIMIT
+    title = split_ext(new_filename)[0]
+    cleaned = has_av(info) and (
+        size + 1024 * 1024 < most and await edit_metadata(path, final_path, title, tag_text, info)  # it adds some KB at most
+        or await clean_metadata(path, final_path, title, tag_text, info))
+    if cleaned and os.path.getsize(final_path) > most:
         if helper and limit == BOT_UPLOAD_LIMIT:
             raise TooBigNow(os.path.getsize(final_path))
         os.remove(final_path)
         cleaned = False
     if cleaned:
-        os.remove(path)  # free the space early
+        if os.path.exists(path):  # not changed in place
+            os.remove(path)  # free the space early
     else:
         if has_av(info):
             warning = "metadata could not be cleaned; uploaded with the original metadata"
