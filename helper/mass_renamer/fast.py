@@ -9,6 +9,7 @@ from collections import deque
 from types import SimpleNamespace
 
 from pyrogram import Client, raw
+from pyrogram.crypto import aes
 from pyrogram.errors import FloodPremiumWait, FloodWait
 from pyrogram.file_id import FileType
 
@@ -27,6 +28,18 @@ SMALL = 10 * MB      # smaller files go the normal way: Telegram wants them in a
 LONGEST_WAIT = 30    # seconds; for a longer one the file goes back in the queue
 TRIES = 3            # for a part that comes back wrong
 SIGNS = ("", " ⚡", " 🚀")  # normal, fast, extra fast: behind the name of a helper
+
+try:
+    import cryptg  # encrypts with a third of the processor time of TgCrypto, for all Telegram connections of the bot
+except ImportError:
+    log.warning("The package cryptg is missing, so the transfers need more of the processor")
+else:
+    def _decrypt(data, key, iv):
+        if not data or len(data) % 16:  # a damaged packet: Kurigram connects again after a ValueError, cryptg has an error of its own
+            raise ValueError("Data size must match a multiple of 16 bytes")
+        return cryptg.decrypt_ige(data, key, iv)
+
+    aes.ige256_encrypt, aes.ige256_decrypt = cryptg.encrypt_ige, _decrypt
 
 
 class FastClient(Client):

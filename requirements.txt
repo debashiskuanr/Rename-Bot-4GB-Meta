@@ -1,5 +1,6 @@
 kurigram==2.2.26
 TgCrypto-pyrofork
+cryptg
 python-dotenv
 humanize
 pymongo>=4.13
