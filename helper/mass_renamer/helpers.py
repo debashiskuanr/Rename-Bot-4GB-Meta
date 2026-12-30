@@ -48,7 +48,7 @@ async def _connect(doc):
         try:
             await client.start()
             problems.pop(doc["_id"], None)
-            client.fast = doc.get("fast", False)
+            client.fast = int(doc.get("fast", 0))
             return worker.add_helper(client, doc["on"])
         except FloodWait as e:
             pause = e.value + 5
@@ -116,12 +116,12 @@ async def switch(uid, on):
 
 
 async def set_fast(uid, fast):
-    """Fast transfers for this helper, from its next file on."""
+    """How fast this helper transfers from its next file on: 0 normal, 1 fast, 2 extra fast."""
     await logins.update_one({"_id": uid}, {"$set": {"fast": fast}})
     if uid in worker.workers:
         client = worker.workers[uid]["client"]
         client.fast = fast
-        log.info("Helper %s: fast transfers %s", worker.name_of(client), "on" if fast else "off")
+        log.info("Helper %s: %s transfers from the next file on", worker.name_of(client), ("normal", "fast", "extra fast")[fast])
 
 
 async def remove(uid):

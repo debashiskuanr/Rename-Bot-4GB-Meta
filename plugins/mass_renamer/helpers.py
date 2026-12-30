@@ -7,6 +7,7 @@ from pyrogram import Client, filters
 
 from config import ADMINS
 from helper.mass_renamer import helpers, worker
+from helper.mass_renamer.fast import SIGNS
 from helper.menus import ask, esc, keyboard, show
 from helper.progress import humanbytes
 
@@ -17,6 +18,9 @@ ASK = {
             "does the files over 2 GB, the bots do all others.\n\nThen make it an admin with “Edit messages” in the new channel.\n\n"
             "⚠️ A session text opens the whole account. Only use your own accounts.",
 }
+
+SPEEDS = ("slow", "fast", "extra")
+NEXT = (("⚡ Fast", "fast"), ("🚀 Extra fast", "extra"), ("🐢 Normal", "slow"))  # the button of a normal, fast and extra fast helper
 
 LOGIN = {"bot": r"(?<!\d)\d{6,}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])", "user": r"[A-Za-z0-9_-]{200,}={0,2}"}
 
@@ -34,11 +38,12 @@ async def helpers_page():
             "premium": e["client"].me.is_premium} for uid, e in worker.workers.items() if uid in helpers._taken]
     text = ("<b>🤖 Helpers</b>\n\nThe main bot is the manager and gives out the files. "
             "The helpers download and upload them, all at the same time.\n\n"
-            "⚡ Fast: the helper transfers several parts of a file at once. Try it with one helper first.\n")
+            "⚡ Fast: the helper transfers several parts of a file at once.\n"
+            "🚀 Extra fast: it also uses several connections for each upload. Try it with one helper first.\n")
     text += f"\n🖥 <b>Server:</b> {await worker.server()}\n"
     for doc in own + docs:
         entry = worker.workers.get(doc["_id"], {"files": 0, "bytes": 0})
-        text += (f"\n{'🤖' if doc['bot'] else '💎' if doc['premium'] else '👤'} <b>{esc(doc['name'])}</b>{' ⚡' if doc.get('fast') else ''}: "
+        text += (f"\n{'🤖' if doc['bot'] else '💎' if doc['premium'] else '👤'} <b>{esc(doc['name'])}</b>{SIGNS[doc.get('fast', 0)]}: "
                  f"{entry['files']:,} files, {humanbytes(entry['bytes']) or '0 B'} since the start\n"
                  f"   {esc(helpers.doing(doc['_id'], doc['on']))}\n")
     if not any(doc["bot"] for doc in docs):
@@ -47,7 +52,7 @@ async def helpers_page():
         text += "\n⚠️ Files over 2 GB wait until you add an account with Premium.\n"
     return text[:4000], keyboard(
         *[[(f"{'⏸' if d['on'] else '▶️'} {d['name'][:25]}", f"hl:{'off' if d['on'] else 'on'}:{d['_id']}"),
-           ("🐢 Normal" if d.get("fast") else "⚡ Fast", f"hl:{'slow' if d.get('fast') else 'fast'}:{d['_id']}"),
+           (NEXT[d.get("fast", 0)][0], f"hl:{NEXT[d.get('fast', 0)][1]}:{d['_id']}"),
            ("🗑 Remove", f"hl:ask:{d['_id']}")] for d in docs],
         [("➕ Add a bot", "hl:add:bot"), ("➕ Add an account", "hl:add:user")],
         [("🔄 Refresh", "hl"), ("🔙 Back", "lib")],
@@ -81,18 +86,18 @@ async def add_helper(bot, query):
     await ask(query, ASK[kind], save, "hl")
 
 
-@Client.on_callback_query(filters.user(ADMINS) & filters.regex(r"^hl:(on|off|fast|slow|ask|del):(\d+)$"))
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex(r"^hl:(on|off|slow|fast|extra|ask|del):(\d+)$"))
 async def change_helper(bot, query):
     action, uid = query.matches[0].group(1), int(query.matches[0].group(2))
     if action == "ask":
         await query.answer()
         return await show(query.message, "<b>🗑 Remove this helper?</b>\n\nIts login is deleted here. A file it works on goes back in the queue.",
                           keyboard([("🗑 Yes, remove", f"hl:del:{uid}"), ("✖️ Cancel", "hl")]))
-    await query.answer("Its current file will finish first." if action == "off" else "From its next file on." if action in ("fast", "slow") else None)
+    await query.answer("Its current file will finish first." if action == "off" else "From its next file on." if action in SPEEDS else None)
     if action == "del":
         await helpers.remove(uid)
-    elif action in ("fast", "slow"):
-        await helpers.set_fast(uid, action == "fast")
+    elif action in SPEEDS:
+        await helpers.set_fast(uid, SPEEDS.index(action))
     else:
         await helpers.switch(uid, action == "on")
     await show(query.message, *await helpers_page())

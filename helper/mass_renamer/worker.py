@@ -46,7 +46,7 @@ def add_helper(client, on=True):
     entry["task"] = asyncio.create_task(_help_twice(client, entry), name=f"helper-{client.name}")
     log.info("Helper %s is connected (%s)%s", name_of(client), "bot, files up to 2 GB" if client.me.is_bot else
              "Premium account, files over 2 GB" if client.me.is_premium else "account WITHOUT Premium, files up to 2 GB",
-             (", fast transfers" if getattr(client, "fast", False) else "") + ("" if on else ", paused"))
+             ("", ", fast transfers", ", extra fast transfers")[getattr(client, "fast", 0)] + ("" if on else ", paused"))
 
 
 def _state(client, entry, text):
