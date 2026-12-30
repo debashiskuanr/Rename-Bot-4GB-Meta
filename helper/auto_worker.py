@@ -40,8 +40,9 @@ from helper.smart_name import NAME_FORMAT, add_tag, file_details, new_caption, n
 log = logging.getLogger("auto")
 
 WORK_ROOT = os.path.join("downloads", "auto")
-BOT_UPLOAD_LIMIT = 2_090_000_000          # bots can't upload more than ~2GB
-PREMIUM_UPLOAD_LIMIT = 4_190_000_000      # Telegram Premium accounts: 4GB
+BOT_UPLOAD_LIMIT = 2_090_000_000          # bots can't upload more than ~2GB, and a cleaned file can be a little larger
+BOT_REAL_LIMIT = 2_097_152_000            # 2000 MiB
+PREMIUM_UPLOAD_LIMIT = 4_194_304_000      # Telegram Premium accounts: 4000 MiB
 PROGRESS_SAVE_INTERVAL = 10               # seconds between progress writes to MongoDB
 LOG_EVERY = 30                            # seconds between progress lines in the log
 READ_SIZE = 100                           # posts read from a source at once
@@ -73,6 +74,10 @@ class PermanentError(Exception):
 
 class Skipped(Exception):
     """The file is not renamed, and that is fine."""
+
+
+class TooBigNow(Exception):
+    """The cleaned file is a little larger than the original, and now too big for a bot."""
 
 
 class DiskFull(Exception):
@@ -492,6 +497,13 @@ async def _process_safely(job, helper=None):
         _note(job, "waits, the files of the others need the storage")
         await qdb.requeue(job["_id"], delay_seconds=60)
         return 60
+    except TooBigNow as e:
+        size = e.args[0]
+        _note(job, "has %s after the cleaning, too big for a bot, so it goes to a Premium account", humanbytes(size))
+        await qdb.jobs.update_one({"_id": job["_id"]}, {"$set": {"file_size": size}})
+        await qdb.requeue(job["_id"])
+        wake()
+        return 0
     except FloodWait as e:
         if helper:  # only this bot waits, another one can take the file
             log.warning("Helper %s must wait %ss, job #%s goes back", helper.name, e.value, job["jid"])
@@ -684,7 +696,13 @@ async def _process(job, workdir, helper=None):
     os.makedirs(out_dir, exist_ok=True)
     final_path = os.path.join(out_dir, new_filename.replace(":", ""))  # Windows can't save a name with ":"
     warning = None
-    if has_av(info) and await clean_metadata(path, final_path, split_ext(new_filename)[0], tag_text, info):
+    cleaned = has_av(info) and await clean_metadata(path, final_path, split_ext(new_filename)[0], tag_text, info)
+    if cleaned and os.path.getsize(final_path) > (limit if limit == PREMIUM_UPLOAD_LIMIT else BOT_REAL_LIMIT):
+        if helper and limit == BOT_UPLOAD_LIMIT:
+            raise TooBigNow(os.path.getsize(final_path))
+        os.remove(final_path)
+        cleaned = False
+    if cleaned:
         os.remove(path)  # free the space early
     else:
         if has_av(info):
