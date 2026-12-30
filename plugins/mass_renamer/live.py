@@ -63,7 +63,8 @@ def _file(number, entry, speed):
         lines += [f"<b>Speed</b> → {humanbytes(speed) or '0 B'}/s", f"<b>Time</b> → {left} ({_time(time.time() - entry['began'])} so far)"]
     elif stage:
         lines.append(f"<b>Time</b> → {_time(time.time() - entry['began'])} so far")
-    lines.append(f"<b>By</b> → {esc(worker.name_of(entry['helper'])) if entry['helper'] else 'the main bot'}")
+    fast = " ⚡" if getattr(entry["helper"], "fast", False) else ""
+    lines.append(f"<b>By</b> → {esc(worker.name_of(entry['helper'])) + fast if entry['helper'] else 'the main bot'}")
     tree = "\n".join(f"{'┖' if n == len(lines) else '┟' if n == 1 else '┠'} {line}" for n, line in enumerate(lines, 1))
     return f"<b>{number}. {esc(job.get('new_name') or job.get('file_name') or 'a file', 150)}</b>\n{tree}"
 
