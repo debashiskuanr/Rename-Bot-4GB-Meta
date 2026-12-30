@@ -7,13 +7,13 @@ they are back after a restart without a new login. Their work is done in worker.
 import asyncio
 import logging
 
-from pyrogram import Client
 from pyrogram.errors import AccessTokenExpired, AccessTokenInvalid, FloodWait
 
 from config import API_HASH, API_ID
 from helper import auto_worker, error_log
 from helper import queue_db as qdb
 from helper.mass_renamer import worker
+from helper.mass_renamer.fast import FastClient
 
 log = logging.getLogger("helpers")
 
@@ -25,7 +25,7 @@ _tasks = {}      # Telegram ID -> its connecting
 
 
 def _client(name, **login):
-    return Client(f"helper_{name}", api_id=API_ID, api_hash=API_HASH, in_memory=True, no_updates=True, **login)
+    return FastClient(f"helper_{name}", api_id=API_ID, api_hash=API_HASH, in_memory=True, no_updates=True, **login)
 
 
 def start(bot, premium=None):
@@ -48,6 +48,7 @@ async def _connect(doc):
         try:
             await client.start()
             problems.pop(doc["_id"], None)
+            client.fast = doc.get("fast", False)
             return worker.add_helper(client, doc["on"])
         except FloodWait as e:
             pause = e.value + 5
@@ -112,6 +113,15 @@ async def switch(uid, on):
     if uid in worker.workers:
         worker.workers[uid]["on"] = on
         auto_worker.wake()
+
+
+async def set_fast(uid, fast):
+    """Fast transfers for this helper, from its next file on."""
+    await logins.update_one({"_id": uid}, {"$set": {"fast": fast}})
+    if uid in worker.workers:
+        client = worker.workers[uid]["client"]
+        client.fast = fast
+        log.info("Helper %s: fast transfers %s", worker.name_of(client), "on" if fast else "off")
 
 
 async def remove(uid):

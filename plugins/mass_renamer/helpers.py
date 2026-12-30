@@ -33,11 +33,12 @@ async def helpers_page():
     own = [{"_id": uid, "name": f"{worker.name_of(e['client'])} (from the settings)", "bot": False, "on": True,
             "premium": e["client"].me.is_premium} for uid, e in worker.workers.items() if uid in helpers._taken]
     text = ("<b>🤖 Helpers</b>\n\nThe main bot is the manager and gives out the files. "
-            "The helpers download and upload them, all at the same time.\n")
+            "The helpers download and upload them, all at the same time.\n\n"
+            "⚡ Fast: the helper transfers several parts of a file at once. Try it with one helper first.\n")
     text += f"\n🖥 <b>Server:</b> {await worker.server()}\n"
     for doc in own + docs:
         entry = worker.workers.get(doc["_id"], {"files": 0, "bytes": 0})
-        text += (f"\n{'🤖' if doc['bot'] else '💎' if doc['premium'] else '👤'} <b>{esc(doc['name'])}</b>: "
+        text += (f"\n{'🤖' if doc['bot'] else '💎' if doc['premium'] else '👤'} <b>{esc(doc['name'])}</b>{' ⚡' if doc.get('fast') else ''}: "
                  f"{entry['files']:,} files, {humanbytes(entry['bytes']) or '0 B'} since the start\n"
                  f"   {esc(helpers.doing(doc['_id'], doc['on']))}\n")
     if not any(doc["bot"] for doc in docs):
@@ -45,7 +46,8 @@ async def helpers_page():
     if not worker.big_helper():
         text += "\n⚠️ Files over 2 GB wait until you add an account with Premium.\n"
     return text[:4000], keyboard(
-        *[[(f"{'⏸ Pause' if d['on'] else '▶️ Start'} {d['name'][:25]}", f"hl:{'off' if d['on'] else 'on'}:{d['_id']}"),
+        *[[(f"{'⏸' if d['on'] else '▶️'} {d['name'][:25]}", f"hl:{'off' if d['on'] else 'on'}:{d['_id']}"),
+           ("🐢 Normal" if d.get("fast") else "⚡ Fast", f"hl:{'slow' if d.get('fast') else 'fast'}:{d['_id']}"),
            ("🗑 Remove", f"hl:ask:{d['_id']}")] for d in docs],
         [("➕ Add a bot", "hl:add:bot"), ("➕ Add an account", "hl:add:user")],
         [("🔄 Refresh", "hl"), ("🔙 Back", "lib")],
@@ -79,16 +81,18 @@ async def add_helper(bot, query):
     await ask(query, ASK[kind], save, "hl")
 
 
-@Client.on_callback_query(filters.user(ADMINS) & filters.regex(r"^hl:(on|off|ask|del):(\d+)$"))
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex(r"^hl:(on|off|fast|slow|ask|del):(\d+)$"))
 async def change_helper(bot, query):
     action, uid = query.matches[0].group(1), int(query.matches[0].group(2))
     if action == "ask":
         await query.answer()
         return await show(query.message, "<b>🗑 Remove this helper?</b>\n\nIts login is deleted here. A file it works on goes back in the queue.",
                           keyboard([("🗑 Yes, remove", f"hl:del:{uid}"), ("✖️ Cancel", "hl")]))
-    await query.answer("Its current file will finish first." if action == "off" else None)
+    await query.answer("Its current file will finish first." if action == "off" else "From its next file on." if action in ("fast", "slow") else None)
     if action == "del":
         await helpers.remove(uid)
+    elif action in ("fast", "slow"):
+        await helpers.set_fast(uid, action == "fast")
     else:
         await helpers.switch(uid, action == "on")
     await show(query.message, *await helpers_page())
