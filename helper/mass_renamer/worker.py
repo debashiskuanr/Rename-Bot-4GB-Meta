@@ -1,5 +1,6 @@
 """The work of the helpers: each one takes its own file from the queue of the Mass Renamer. Premium accounts do the
-files that are too big for bots, the bots do all others. The file itself is done in helper/auto_worker.py."""
+files that are too big for bots, the bots do all others. A helper downloads its next file while it uploads the last one.
+The file itself is done in helper/auto_worker.py."""
 import asyncio
 import logging
 import shutil
@@ -18,7 +19,9 @@ log = logging.getLogger("helpers")
 
 RIGHTS_EVERY = 300  # seconds between looks whether a helper got its missing rights
 
-workers = {}  # Telegram ID -> {"client", "task", "on", "state": what it does, "files", "bytes": done since the start}
+# Telegram ID -> {"client", "task", "on", "state": what it does, "files", "bytes": done since the start, "busy": files in
+# work, "rests": why it takes no file now, "allowed": the Auto Rename job it has the rights for}
+workers = {}
 
 
 async def waiting(pid, **size):
@@ -38,18 +41,29 @@ async def claim(worker, max_size, min_size=0):
 
 
 def add_helper(client, on=True):
-    entry = workers[client.me.id] = {"client": client, "on": on, "state": "ready", "files": 0, "bytes": 0}
-    entry["task"] = asyncio.create_task(_help(client, entry), name=f"helper-{client.name}")
+    entry = workers[client.me.id] = {"client": client, "on": on, "state": "ready", "files": 0, "bytes": 0,
+                                     "busy": 0, "rests": None, "allowed": None}
+    entry["task"] = asyncio.create_task(_help_twice(client, entry), name=f"helper-{client.name}")
     log.info("Helper %s is connected (%s)%s", name_of(client), "bot, files up to 2 GB" if client.me.is_bot else
              "Premium account, files over 2 GB" if client.me.is_premium else "account WITHOUT Premium, files up to 2 GB", "" if on else ", paused")
 
 
 def _state(client, entry, text):
     """What the helper does now, for the Helpers page. The log gets it when it changes."""
-    if text != entry["state"]:
+    if text != entry["state"] and (text == "working" or not entry["busy"]):
         entry["state"] = text
         if text != "working":  # the file has its own lines
             log.info("Helper %s: %s", name_of(client), text)
+
+
+async def _rest(client, entry, seconds, why):
+    """This helper takes no file for a while. The one it still works on goes on."""
+    entry["rests"] = why
+    _state(client, entry, why)
+    try:
+        await asyncio.sleep(seconds)
+    finally:
+        entry["rests"] = None
 
 
 async def remove_helper(uid):
@@ -85,9 +99,18 @@ async def _claim_for(client):
     return await claim(name_of(client), BOT_UPLOAD_LIMIT)
 
 
-async def _help(client, entry):
-    """The work of one helper."""
-    allowed, told = None, False  # allowed: the Auto Rename job it has the rights for
+def _downloads(client):
+    """Is this helper still downloading a file?"""
+    return any(e["helper"] is client and e.get("stage") in (None, "downloading") for e in auto_worker._running.values())
+
+
+async def _help_twice(client, entry):
+    await asyncio.gather(_help(client, entry, True), _help(client, entry, False), return_exceptions=True)
+
+
+async def _help(client, entry, first):
+    """The work of one helper. It runs twice, so that one file is downloaded while the other is uploaded."""
+    told = False
     while workers.get(client.me.id) is entry:  # before Python 3.12, wait_for() can swallow the cancelling
         try:
             pipe = next((p for p in auto_worker._pipes if p.get("library") and p["enabled"]), None)
@@ -95,7 +118,14 @@ async def _help(client, entry):
                 _state(client, entry, "paused" if not entry["on"] else "nothing to do")
                 await auto_worker._sleep_or_wake(5)
                 continue
-            if allowed != pipe["pid"]:
+            if entry["rests"]:
+                _state(client, entry, entry["rests"])
+                await asyncio.sleep(2)
+                continue
+            if entry["allowed"] != pipe["pid"]:
+                if not first:  # one of the two asks for the rights
+                    await asyncio.sleep(2)
+                    continue
                 if not client.me.is_bot:
                     await auto_worker._warm_peers(client)
                 missing = await auto_worker.missing_rights({**pipe, "client": "bot"}, client)
@@ -108,26 +138,32 @@ async def _help(client, entry):
                     told = True
                     await asyncio.sleep(RIGHTS_EVERY)
                     continue
-                allowed, told = pipe["pid"], False
+                entry["allowed"], told = pipe["pid"], False
             async with auto_worker._starting:
-                full = await auto_worker._server_full()
-                job = None if full else await _claim_for(client)
+                downloads = _downloads(client)
+                full = None if downloads else await auto_worker._server_full()
+                job = None if downloads or full else await _claim_for(client)
+            if downloads:
+                await asyncio.sleep(2)
+                continue
             if not job:
                 _state(client, entry, f"waits, the server's {full} is in use" if full else "nothing to do")
                 await auto_worker._sleep_or_wake(15)
                 continue
             _state(client, entry, "working")
-            pause = await auto_worker._process_safely(job, client)
+            entry["busy"] += 1
+            try:
+                pause = await auto_worker._process_safely(job, client)
+            finally:
+                entry["busy"] -= 1
             if pause is None:  # an error: maybe the bot lost its rights
-                allowed = None
-                _state(client, entry, "waits 1 min after an error")
-                await asyncio.sleep(60)  # a bot with a fault must not take one file after the other and fail them all
+                entry["allowed"] = None
+                await _rest(client, entry, 60, "waits 1 min after an error")  # a bot with a fault must not fail one file after the other
             elif not pause and (await qdb.get_job(job["jid"]) or {}).get("status") == "done":
                 entry["files"] += 1
                 entry["bytes"] += job["file_size"]
             elif pause:
-                _state(client, entry, f"waits {pause // 60 + 1} min, Telegram or the full disk asks for it")
-                await asyncio.sleep(pause)
+                await _rest(client, entry, pause, f"waits {pause // 60 + 1} min, Telegram or the full disk asks for it")
         except Exception:
             log.exception("The helper %s had an error and starts again", client.name)
             await asyncio.sleep(10)

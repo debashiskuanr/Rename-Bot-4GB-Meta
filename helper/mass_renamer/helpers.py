@@ -127,11 +127,9 @@ async def remove(uid):
 
 
 def doing(uid, on):
-    """What this helper does now, in words."""
+    """What this helper does now, in words. The files themselves are on the Live status page."""
     entry = worker.workers.get(uid)
     if not entry:
         return f"not connected: {problems[uid]}" if uid in problems else "connecting"
-    for file in auto_worker._running.values():
-        if file["helper"] is entry["client"]:
-            return f"{file.get('now', 'starting')}\n   {file['job'].get('new_name') or file['job']['file_name']}" + ("" if on else "\n   then it pauses")
-    return entry["state"]
+    files = [file.get("now", "starting") for file in auto_worker._running.values() if file["helper"] is entry["client"]]
+    return "\n   ".join(files + ([] if on else ["then it pauses"])) if files else entry["state"]
