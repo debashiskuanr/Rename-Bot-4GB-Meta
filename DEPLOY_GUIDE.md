@@ -11,6 +11,15 @@ You need no tar file any more. Part A or B is done once, part C is for every upd
 
 GitHub never gets or changes `.env`, `data/`, `downloads/` and `*.session`. They stay on the server.
 
+## First: install the programs (once, before A or B)
+
+```bash
+apt-get update && NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends git mkvtoolnix && mkvpropedit --version
+```
+
+The bot can keep running. The last line must start with `mkvpropedit v`. With `mkvtoolnix` the bot changes the metadata
+inside MKV files without copying them. Without it the bot still works, but slower.
+
 ## A. Private repository (once)
 
 **A1. Make a key on the server.** It can only read this one repository.
@@ -118,7 +127,7 @@ It gets the code, installs new Python packages if there are any, restarts the bo
 Without a new version it does nothing and doesn't restart the bot.
 
 - Don't edit code files on the server: the next update overwrites them.
-- System programs such as `ffmpeg` and `mkvtoolnix` don't come from GitHub. Install them once with `apt-get install`.
+- System programs such as `ffmpeg` and `mkvtoolnix` don't come from GitHub. They stay installed after updates and restarts.
 
 ## D. New server
 
