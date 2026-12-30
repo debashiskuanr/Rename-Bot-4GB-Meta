@@ -19,6 +19,7 @@ from helper.progress import humanbytes
 log = logging.getLogger("helpers")
 
 MB = 1024 * 1024
+# Downloads use one connection on purpose: with 4, the real server got slower (25 instead of 44 MB/s). See AGENTS.md.
 DOWN = 4             # parts of 1 MB that are downloaded at once
 UP = 8               # parts of 512 KB that are uploaded at once (Kurigram: 4)
 EXTRA_UP = 16        # the same for an extra fast helper, over all its connections

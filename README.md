@@ -29,6 +29,10 @@
 
 
 
+### 🛠 FOR DEVELOPERS AND AI AGENTS
+
+Read [AGENTS.md](AGENTS.md) first: how the parts fit together, what was tested, and what must not be tried again.
+
 ### 📚 LIBRARY
 
 This bot runs on <a href="https://github.com/KurimuzonAkuma/pyrogram" target="/blank">Kurigram</a> (a maintained Pyrogram fork, imported as `pyrogram`) with Python 3.10 or newer (3.12 recommended). Existing Pyrogram v2 string sessions keep working.
