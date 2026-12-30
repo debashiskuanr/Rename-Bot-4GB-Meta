@@ -113,9 +113,10 @@ class FastClient(Client):
                 try:
                     while done < total:
                         while asked < total and len(parts) < window.size:
+                            data = await asyncio.to_thread(file.read, UP_PART)  # all helpers would wait for the disk
                             session = min(sessions, key=list(parts.values()).count)
                             parts[asyncio.create_task(self._part(session, raw.functions.upload.SaveBigFilePart(
-                                file_id=number, file_part=asked, file_total_parts=total, bytes=file.read(UP_PART)),
+                                file_id=number, file_part=asked, file_total_parts=total, bytes=data),
                                 lambda a: a is True, window))] = session
                             asked += 1
                         ready, _ = await asyncio.wait(parts, return_when=asyncio.FIRST_COMPLETED)
