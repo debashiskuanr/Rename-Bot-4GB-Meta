@@ -109,6 +109,14 @@ def _without_ads(option, tags, ours):
             and (has_ad(f"{key} {value}") or key.split("-")[0].lower() in ours) for part in (option, f"{key}=")]
 
 
+async def _in_order(path):
+    """Do the frames of the first 30 seconds come one after the other?"""
+    code, out, _ = await run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-read_intervals", "%+30",
+                              "-show_entries", "frame=pts_time", "-of", "csv=p=0", path])
+    times = [float(line.split(",")[0]) for line in out.decode().split() if line[0].isdigit()]
+    return code == 0 and times == sorted(times)
+
+
 async def clean_metadata(src, dst, title, tag_text="", info=None):
     """Copy src to dst without re-encoding. The old metadata stays, but not the ads in it. The title becomes
     the new one, and tag_text goes into the comment, the artist and the track names, e.g. "Hindi - <tag_text>".
@@ -178,6 +186,11 @@ async def clean_metadata(src, dst, title, tag_text="", info=None):
     cmd.append(dst)
 
     code, _, err = await run(cmd)
+    if code != 0 and b"unknown timestamp" in err:  # old AVI videos don't have the time of every frame, ffmpeg can work it out
+        order = [arg for idx, s in enumerate(kept) if s["codec"] in ("h264", "hevc") for arg in (f"-bsf:{idx}", "dts2pts")]
+        code, _, err = await run(cmd[:4] + ["-fflags", "+genpts"] + cmd[4:-1] + order + [dst])
+        if code == 0 and not await _in_order(dst):
+            code, err = 1, b"The frames would be in the wrong order"
     for picture in pictures:
         os.remove(picture)
     if code != 0 or not os.path.exists(dst) or os.path.getsize(dst) == 0:
