@@ -13,6 +13,7 @@ from pyrogram import Client, StopTransmission, raw
 from pyrogram.crypto import aes
 from pyrogram.errors import FloodPremiumWait, FloodWait
 from pyrogram.file_id import FileType
+from pyrogram.session import Session
 
 from helper.auto_worker import _name_of as name_of
 from helper.mass_renamer import programs
@@ -31,6 +32,7 @@ UP_PART = MB // 2
 SMALL = 10 * MB      # smaller files go the normal way: Telegram wants them in another form
 LONGEST_WAIT = 30    # seconds; for a longer one the file goes back in the queue
 TRIES = 3            # for a part that comes back wrong
+ASKS = 10            # for a part that does not come at all
 SIGNS = ("", " ⚡", " 🚀", " 🧩")  # normal, fast, extra fast, own program: behind the name of a helper
 BIG = (FileType.VIDEO, FileType.DOCUMENT, FileType.AUDIO)
 
@@ -52,11 +54,13 @@ class FastClient(Client):
     fast = 0
 
     async def _part(self, session, query, is_good, window):
-        """Transfer one part. When Telegram asks to wait, this file goes on with fewer parts at once."""
-        tries = 0
+        """Transfer one part. When Telegram asks to wait, this file goes on with fewer parts at once. A connection that is
+        slow or hangs does not get better: Kurigram would ask over it again and again, so a new one is opened."""
+        tries = asks = 0
         while tries < TRIES:
+            connection, asked = session.connection, time.monotonic()
             try:
-                answer = await session.invoke(query, sleep_threshold=0)
+                answer = await session.invoke(query, retries=1, sleep_threshold=0)
             except (FloodWait, FloodPremiumWait) as e:
                 if e.value > LONGEST_WAIT:
                     raise FloodWait(e.value)
@@ -66,10 +70,29 @@ class FastClient(Client):
                                 name_of(self), e.value, window.kind, window.size)
                 await asyncio.sleep(e.value)
                 continue
+            except TimeoutError:  # no answer in time, or Telegram had an error of its own: then the connection is good
+                late, asks = time.monotonic() - asked >= Session.WAIT_TIMEOUT, asks + 1
+                if asks == ASKS:
+                    raise TimeoutError(f"The {window.kind} got {'no answer' if late else 'only errors'} from Telegram, {ASKS} times")
+                if late:
+                    await self._connect_again(session, connection, window)
+                continue
             if is_good(answer):
                 return answer
             tries += 1
         raise RuntimeError("Telegram sent a wrong part of the file")
+
+    async def _connect_again(self, session, connection, window):
+        """Open a new connection instead of this one, only once: all its parts come here at the same moment."""
+        old, restart = getattr(session, "replaced", (None, None))
+        if old is not connection:
+            if session.connection is not connection or session.restart_lock.locked():
+                return  # Kurigram did it already or does it now, because nothing at all came for 10 seconds
+            log.warning("Helper %s: Telegram (DC %s) does not answer, the %s goes on over a new connection",
+                        name_of(self), session.dc_id, window.kind)
+            restart = asyncio.ensure_future(session.restart())
+            session.replaced = connection, restart
+        await asyncio.shield(restart)  # it goes on when this file is stopped, because the next one needs the connection
 
     async def handle_download(self, packet):
         file_id, folder, name, in_memory, size, progress, progress_args = packet
