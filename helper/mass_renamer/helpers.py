@@ -12,7 +12,7 @@ from pyrogram.errors import AccessTokenExpired, AccessTokenInvalid, FloodWait
 from config import API_HASH, API_ID
 from helper import auto_worker, error_log
 from helper import queue_db as qdb
-from helper.mass_renamer import worker
+from helper.mass_renamer import programs, worker
 from helper.mass_renamer.fast import FastClient
 
 log = logging.getLogger("helpers")
@@ -48,7 +48,7 @@ async def _connect(doc):
         try:
             await client.start()
             problems.pop(doc["_id"], None)
-            client.fast = int(doc.get("fast", 0))
+            client.fast = speed_of(doc)
             return worker.add_helper(client, doc["on"])
         except FloodWait as e:
             pause = e.value + 5
@@ -68,6 +68,7 @@ async def stop():
         await worker.remove_helper(uid)
         if uid not in _taken:  # bot.py stops the premium account of the settings
             await entry["client"].stop()
+    await programs.stop()
 
 
 async def saved():
@@ -115,13 +116,20 @@ async def switch(uid, on):
         auto_worker.wake()
 
 
+def speed_of(doc):
+    """0 normal, 1 fast, 2 extra fast, 3 extra fast in another program. That one has a field of its own, because older versions
+    of the bot know only 0 to 2."""
+    return 3 if doc.get("own_program") else int(doc.get("fast", 0))
+
+
 async def set_fast(uid, fast):
-    """How fast this helper transfers from its next file on: 0 normal, 1 fast, 2 extra fast."""
-    await logins.update_one({"_id": uid}, {"$set": {"fast": fast}})
+    """How fast this helper transfers from its next file on, see speed_of()."""
+    await logins.update_one({"_id": uid}, {"$set": {"fast": min(fast, 2), "own_program": fast == 3}})
     if uid in worker.workers:
         client = worker.workers[uid]["client"]
         client.fast = fast
-        log.info("Helper %s: %s transfers from the next file on", worker.name_of(client), ("normal", "fast", "extra fast")[fast])
+        log.info("Helper %s: %s from the next file on", worker.name_of(client),
+                 ("normal transfers", "fast transfers", "extra fast transfers", "extra fast transfers in another program")[fast])
 
 
 async def remove(uid):
@@ -134,6 +142,7 @@ async def remove(uid):
     if entry:
         await worker.remove_helper(uid)
         await entry["client"].stop()
+        programs.forget(uid)
 
 
 def doing(uid, on):

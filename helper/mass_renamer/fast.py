@@ -4,16 +4,18 @@ or the transfer fails."""
 import asyncio
 import logging
 import os
+import random
 import time
 from collections import deque
 from types import SimpleNamespace
 
-from pyrogram import Client, raw
+from pyrogram import Client, StopTransmission, raw
 from pyrogram.crypto import aes
 from pyrogram.errors import FloodPremiumWait, FloodWait
 from pyrogram.file_id import FileType
 
 from helper.auto_worker import _name_of as name_of
+from helper.mass_renamer import programs
 from helper.progress import humanbytes
 
 log = logging.getLogger("helpers")
@@ -28,7 +30,8 @@ UP_PART = MB // 2
 SMALL = 10 * MB      # smaller files go the normal way: Telegram wants them in another form
 LONGEST_WAIT = 30    # seconds; for a longer one the file goes back in the queue
 TRIES = 3            # for a part that comes back wrong
-SIGNS = ("", " ⚡", " 🚀")  # normal, fast, extra fast: behind the name of a helper
+SIGNS = ("", " ⚡", " 🚀", " 🧩")  # normal, fast, extra fast, own program: behind the name of a helper
+BIG = (FileType.VIDEO, FileType.DOCUMENT, FileType.AUDIO)
 
 try:
     import cryptg  # encrypts with a third of the processor time of TgCrypto, for all Telegram connections of the bot
@@ -44,7 +47,8 @@ else:
 
 
 class FastClient(Client):
-    fast = 0         # 1: fast, 2: extra fast; the admin switches it on the Helpers page, it counts from the next file on
+    # 1: fast, 2: extra fast, 3: the same in another program; the admin switches it on the Helpers page, from the next file on
+    fast = 0
 
     async def _part(self, session, query, is_good, window):
         """Transfer one part. When Telegram asks to wait, this file goes on with fewer parts at once."""
@@ -66,9 +70,20 @@ class FastClient(Client):
             tries += 1
         raise RuntimeError("Telegram sent a wrong part of the file")
 
+    async def handle_download(self, packet):
+        file_id, folder, name, in_memory, size, progress, progress_args = packet
+        if self.fast == 3 and not in_memory and size > SMALL and file_id.file_type in BIG:
+            try:
+                return await programs.transfer(self, size, progress, progress_args, get=file_id.encode(),
+                                               to=[str(folder), name])
+            except StopTransmission:
+                return None
+            except programs.Ended:
+                log.error("Helper %s: the main program does this download itself", name_of(self))
+        return await super().handle_download(packet)
+
     async def get_file(self, file_id, file_size=0, limit=0, offset=0, progress=None, progress_args=()):
-        if (not self.fast or file_size <= SMALL or limit or offset
-                or file_id.file_type not in (FileType.VIDEO, FileType.DOCUMENT, FileType.AUDIO)):
+        if not self.fast or file_size <= SMALL or limit or offset or file_id.file_type not in BIG:
             async for chunk in super().get_file(file_id, file_size, limit, offset, progress, progress_args):
                 yield chunk
             return
@@ -99,6 +114,12 @@ class FastClient(Client):
         size = os.path.getsize(path) if isinstance(path, str) else 0
         if not self.fast or file_id is not None or not SMALL < size <= (4000 if self.me.is_premium else 2000) * MB:
             return await super().save_file(path, file_id, file_part, progress, progress_args)
+        if self.fast == 3:
+            try:
+                number, total, name = await programs.transfer(self, size, progress, progress_args, put=path)
+                return raw.types.InputFileBig(id=number, parts=total, name=name)
+            except programs.Ended:
+                log.error("Helper %s: the main program does this upload itself", name_of(self))
         async with self.save_file_semaphore:
             began, dc_id = time.monotonic(), await self.storage.dc_id()
             sessions = [await self.get_session(dc_id, is_media=True)]
@@ -106,7 +127,8 @@ class FastClient(Client):
                 more = await asyncio.gather(*(self.get_session(dc_id, is_media=True, temporary=True)
                                               for _ in range(CONNECTIONS - 1)), return_exceptions=True)
                 sessions += [session for session in more if not isinstance(session, BaseException)]
-            number, total = self.rnd_id(), -(-size // UP_PART)
+            # not rnd_id(): it is made from the clock, and another program can get the same number at the same moment
+            number, total = random.getrandbits(63), -(-size // UP_PART)
             window = SimpleNamespace(size=EXTRA_UP if len(sessions) > 1 else UP, slowed=-60, kind="upload")
             parts, asked, done = {}, 0, 0  # parts: the running part -> its connection
             with open(path, "rb") as file:

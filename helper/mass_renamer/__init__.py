@@ -5,6 +5,8 @@ library.py  copies the posts in order and fills the queue
 worker.py   the work of the helpers
 helpers.py  their logins
 fast.py     fast transfers, for the helpers that the admin chooses
+programs.py gives transfers to other programs, so they use more than one processor core
+transfer.py what runs in these programs
 
 When the work is finished, the bot goes back to normal like this: delete the folders helper/mass_renamer and
 plugins/mass_renamer, and the lines marked "Mass Renamer" in bot.py and plugins/admin.py. The rest of the bot does not

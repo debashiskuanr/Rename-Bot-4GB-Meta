@@ -19,8 +19,8 @@ ASK = {
             "⚠️ A session text opens the whole account. Only use your own accounts.",
 }
 
-SPEEDS = ("slow", "fast", "extra")
-NEXT = (("⚡ Fast", "fast"), ("🚀 Extra fast", "extra"), ("🐢 Normal", "slow"))  # the button of a normal, fast and extra fast helper
+SPEEDS = ("slow", "fast", "extra", "own")
+NEXT = (("⚡ Fast", "fast"), ("🚀 Extra fast", "extra"), ("🧩 More cores", "own"), ("🐢 Normal", "slow"))  # the button at each speed
 
 LOGIN = {"bot": r"(?<!\d)\d{6,}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])", "user": r"[A-Za-z0-9_-]{200,}={0,2}"}
 
@@ -39,21 +39,24 @@ async def helpers_page():
     text = ("<b>🤖 Helpers</b>\n\nThe main bot is the manager and gives out the files. "
             "The helpers download and upload them, all at the same time.\n\n"
             "⚡ Fast: the helper transfers several parts of a file at once.\n"
-            "🚀 Extra fast: it also uses several connections for each upload. Try it with one helper first.\n")
+            "🚀 Extra fast: it also uses several connections for each upload. Try it with one helper first.\n"
+            "🧩 More cores: extra fast, and the transfers run in other programs, so they can use more processor cores.\n")
     text += f"\n🖥 <b>Server:</b> {await worker.server()}\n"
     for doc in own + docs:
         entry = worker.workers.get(doc["_id"], {"files": 0, "bytes": 0})
-        text += (f"\n{'🤖' if doc['bot'] else '💎' if doc['premium'] else '👤'} <b>{esc(doc['name'])}</b>{SIGNS[doc.get('fast', 0)]}: "
+        text += (f"\n{'🤖' if doc['bot'] else '💎' if doc['premium'] else '👤'} <b>{esc(doc['name'])}</b>{SIGNS[helpers.speed_of(doc)]}: "
                  f"{entry['files']:,} files, {humanbytes(entry['bytes']) or '0 B'} since the start\n"
                  f"   {esc(helpers.doing(doc['_id'], doc['on']))}\n")
     if not any(doc["bot"] for doc in docs):
         text += "\n⚠️ Add at least one bot. Until then no file up to 2 GB is renamed.\n"
     if not worker.big_helper():
         text += "\n⚠️ Files over 2 GB wait until you add an account with Premium.\n"
+    bots = [helpers.speed_of(doc) for doc in docs if doc["bot"]]
     return text[:4000], keyboard(
         *[[(f"{'⏸' if d['on'] else '▶️'} {d['name'][:25]}", f"hl:{'off' if d['on'] else 'on'}:{d['_id']}"),
-           (NEXT[d.get("fast", 0)][0], f"hl:{NEXT[d.get('fast', 0)][1]}:{d['_id']}"),
+           (NEXT[helpers.speed_of(d)][0], f"hl:{NEXT[helpers.speed_of(d)][1]}:{d['_id']}"),
            ("🗑 Remove", f"hl:ask:{d['_id']}")] for d in docs],
+        [("🚀 All bots: extra fast", "hl:all:extra") if min(bots) == 3 else ("🧩 All bots: more cores", "hl:all:own")] if bots else [],
         [("➕ Add a bot", "hl:add:bot"), ("➕ Add an account", "hl:add:user")],
         [("🔄 Refresh", "hl"), ("🔙 Back", "lib")],
     )
@@ -86,7 +89,16 @@ async def add_helper(bot, query):
     await ask(query, ASK[kind], save, "hl")
 
 
-@Client.on_callback_query(filters.user(ADMINS) & filters.regex(r"^hl:(on|off|slow|fast|extra|ask|del):(\d+)$"))
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex("^hl:all:(extra|own)$"))
+async def change_all(bot, query):
+    await query.answer("From their next files on.")
+    for doc in await helpers.saved():
+        if doc["bot"]:
+            await helpers.set_fast(doc["_id"], SPEEDS.index(query.matches[0].group(1)))
+    await show(query.message, *await helpers_page())
+
+
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex(r"^hl:(on|off|slow|fast|extra|own|ask|del):(\d+)$"))
 async def change_helper(bot, query):
     action, uid = query.matches[0].group(1), int(query.matches[0].group(2))
     if action == "ask":

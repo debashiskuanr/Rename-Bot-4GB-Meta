@@ -62,6 +62,8 @@ The server had 2 cores (AWS t2.large, us-east-1). 10 helper bots and 1 Premium a
 - The main bot is only the manager: it copies the posts of the list into one new channel (about 20 a minute, more is not
   allowed by Telegram), fills the queue and gives out the files.
 - Helper bots and Premium accounts download, clean and upload. Bots take files up to 2 GB, Premium accounts the bigger ones.
+- One Python program uses only one processor core. The transfers of helpers with 🧩 (Helpers page) run in 3 other programs
+  (`programs.py` starts them, `transfer.py` is what they run). Everything else stays in the main program.
 - A helper downloads its next file while it uploads the last one. No new file starts when memory or storage is short.
 - A file that fails is tried 3 times. When Telegram asks for a long wait, the file goes back into the queue.
 - It will be deleted when the work is finished. `helper/mass_renamer/__init__.py` says how.
