@@ -26,6 +26,7 @@ DOWN = 4             # parts of 1 MB that are downloaded at once
 UP = 8               # parts of 512 KB that are uploaded at once (Kurigram: 4)
 EXTRA_UP = 16        # the same for an extra fast helper, over all its connections
 CONNECTIONS = 4      # for each upload of an extra fast helper; one alone reached 4.5 MB/s at most
+ACCOUNT_UPLOADS = 2  # files that a Premium account uploads at once in another program; the bots download for it
 UP_PART = MB // 2
 SMALL = 10 * MB      # smaller files go the normal way: Telegram wants them in another form
 LONGEST_WAIT = 30    # seconds; for a longer one the file goes back in the queue
@@ -122,7 +123,8 @@ class FastClient(Client):
                 log.error("Helper %s: the main program does this upload itself", name_of(self))
         async with self.save_file_semaphore:
             began, dc_id = time.monotonic(), await self.storage.dc_id()
-            sessions = [await self.get_session(dc_id, is_media=True)]
+            own = self.me.is_premium  # an account uploads two files at once, and one connection for both would slow them down
+            sessions = [await self.get_session(dc_id, is_media=True, temporary=own)]
             if self.fast > 1:
                 more = await asyncio.gather(*(self.get_session(dc_id, is_media=True, temporary=True)
                                               for _ in range(CONNECTIONS - 1)), return_exceptions=True)
@@ -150,7 +152,7 @@ class FastClient(Client):
                             await progress(min(done * UP_PART, size), size, *progress_args)
                 finally:
                     await _cancel(parts)
-                    await asyncio.gather(*(session.stop() for session in sessions[1:]), return_exceptions=True)
+                    await asyncio.gather(*(session.stop() for session in sessions[0 if own else 1:]), return_exceptions=True)
             log.info("Helper %s: uploaded %s with %s/s over %s connection(s)", name_of(self), humanbytes(size),
                      humanbytes(size / max(time.monotonic() - began, 1)), len(sessions))
             return raw.types.InputFileBig(id=number, parts=total, name=os.path.basename(path))

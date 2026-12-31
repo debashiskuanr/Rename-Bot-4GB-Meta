@@ -150,5 +150,5 @@ def doing(uid, on):
     entry = worker.workers.get(uid)
     if not entry:
         return f"not connected: {problems[uid]}" if uid in problems else "connecting"
-    files = [file.get("now", "starting") for file in auto_worker._running.values() if file["helper"] is entry["client"]]
+    files = [file.get("now", "starting") for file in auto_worker._running.values() if worker.who(file) is entry["client"]]
     return "\n   ".join(files + ([] if on else ["then it pauses"])) if files else entry["state"]

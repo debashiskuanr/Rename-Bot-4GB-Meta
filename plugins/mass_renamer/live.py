@@ -57,15 +57,16 @@ def _file(number, entry, speed):
         full = int(part * 12)
         lines += [f"[{'■' * full}{'□' * (12 - full)}] {part * 100:.1f}%",
                   f"<b>Processed</b> → {humanbytes(entry['current']) or '0 B'} of {humanbytes(entry['total'])}"]
-    lines.append(f"<b>Status</b> → {STAGES.get(stage, '⏳ Starting')}")
+    waits = stage == "uploading" and not entry.get("total")
+    lines.append(f"<b>Status</b> → {'⏳ Ready, waits for its upload' if waits else STAGES.get(stage, '⏳ Starting')}")
     if entry.get("total"):
         left = ("starts" if not entry["current"] else "Telegram finishes it" if entry["current"] >= entry["total"] else
                 f"{_time((entry['total'] - entry['current']) / speed)} left" if speed else "nothing moves right now")
         lines += [f"<b>Speed</b> → {humanbytes(speed) or '0 B'}/s", f"<b>Time</b> → {left} ({_time(time.time() - entry['began'])} so far)"]
     elif stage:
         lines.append(f"<b>Time</b> → {_time(time.time() - entry['began'])} so far")
-    sign = SIGNS[getattr(entry["helper"], "fast", 0)]
-    lines.append(f"<b>By</b> → {esc(worker.name_of(entry['helper'])) + sign if entry['helper'] else 'the main bot'}")
+    helper = worker.who(entry)
+    lines.append(f"<b>By</b> → {esc(worker.name_of(helper)) + SIGNS[getattr(helper, 'fast', 0)] if helper else 'the main bot'}")
     tree = "\n".join(f"{'┖' if n == len(lines) else '┟' if n == 1 else '┠'} {line}" for n, line in enumerate(lines, 1))
     return f"<b>{number}. {esc(job.get('new_name') or job.get('file_name') or 'a file', 150)}</b>\n{tree}"
 

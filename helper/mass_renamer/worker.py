@@ -1,8 +1,10 @@
 """The work of the helpers: each one takes its own file from the queue of the Mass Renamer. Premium accounts do the
 files that are too big for bots, the bots do all others. A helper downloads its next file while it uploads the last one.
+Only Premium accounts can upload the big files, so on 🧩 they only upload, and the bots download for them.
 The file itself is done in helper/auto_worker.py."""
 import asyncio
 import logging
+import random
 import shutil
 from collections import deque
 
@@ -13,11 +15,13 @@ from helper import auto_worker
 from helper import queue_db as qdb
 from helper.auto_worker import BOT_UPLOAD_LIMIT, PREMIUM_UPLOAD_LIMIT
 from helper.auto_worker import _name_of as name_of
+from helper.mass_renamer.fast import ACCOUNT_UPLOADS
 from helper.menus import esc
 from helper.progress import humanbytes
 
 log = logging.getLogger("helpers")
 
+READY = 3           # files that wait on the disk for the upload of a Premium account on 🧩, so it never waits for a download
 RIGHTS_EVERY = 300  # seconds between looks whether a helper got its missing rights
 NEEDS_CPU = 85      # percent busy over the last 5 minutes, from then on the server needs more processor cores
 AWS_TAKES = 5       # percent of the processor that AWS takes away over the last 5 minutes, then it slows the server down
@@ -48,7 +52,7 @@ async def claim(worker, max_size, min_size=0):
 def add_helper(client, on=True):
     entry = workers[client.me.id] = {"client": client, "on": on, "state": "ready", "files": 0, "bytes": 0,
                                      "busy": 0, "rests": None, "allowed": None}
-    entry["task"] = asyncio.create_task(_help_twice(client, entry), name=f"helper-{client.name}")
+    entry["task"] = asyncio.create_task(_help_at_once(client, entry), name=f"helper-{client.name}")
     log.info("Helper %s is connected (%s)%s", name_of(client), "bot, files up to 2 GB" if client.me.is_bot else
              "Premium account, files over 2 GB" if client.me.is_premium else "account WITHOUT Premium, files up to 2 GB",
              ("", ", fast transfers", ", extra fast transfers", ", extra fast transfers in another program")[getattr(client, "fast", 0)]
@@ -79,8 +83,14 @@ async def remove_helper(uid):
     if not entry:
         return
     jobs = [e["job"] for e in auto_worker._running.values() if e["helper"] is entry["client"]]
-    entry["task"].cancel()
-    await asyncio.gather(entry["task"], return_exceptions=True)
+    tasks = [entry["task"]]
+    for file in auto_worker._running.values():
+        if file["loader"] is entry["client"]:  # the account downloads this file itself
+            file["loader"] = None
+            tasks += [file["loading"]] if "loading" in file else []
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
     for job in jobs:
         if (await qdb.get_job(job["jid"]) or {}).get("status") == "running":  # not finished in the last moment
             await qdb.requeue(job["_id"])
@@ -134,17 +144,36 @@ async def _claim_for(client):
     return await claim(name_of(client), BOT_UPLOAD_LIMIT)
 
 
+def who(file):
+    """The helper that works on this file now."""
+    return file["loader"] or file["helper"]
+
+
 def _downloads(client):
     """Is this helper still downloading a file?"""
-    return any(e["helper"] is client and e.get("stage") in (None, "downloading") for e in auto_worker._running.values())
+    return any(who(e) is client and e.get("stage") in (None, "downloading") for e in auto_worker._running.values())
 
 
-async def _help_twice(client, entry):
-    await asyncio.gather(_help(client, entry, True), _help(client, entry, False), return_exceptions=True)
+def _only_uploads(client):
+    return client.me.is_premium and getattr(client, "fast", 0) == 3
 
 
-async def _help(client, entry, first):
-    """The work of one helper. It runs twice, so that one file is downloaded while the other is uploaded."""
+def _free_loader(client, entry):
+    """Who can download the next file for this helper now: itself, or a bot when it only uploads. Without bots it does both."""
+    bots = [e["client"] for e in workers.values() if e["client"].me.is_bot and e["on"] and not e["rests"]
+            and e["allowed"] == entry["allowed"]] if _only_uploads(client) else []
+    free = [loader for loader in bots or [client] if not _downloads(loader)]
+    return random.choice(free) if free else None
+
+
+async def _help_at_once(client, entry):
+    files = ACCOUNT_UPLOADS + READY if client.me.is_premium else 2
+    await asyncio.gather(*(_help(client, entry, number) for number in range(files)), return_exceptions=True)
+
+
+async def _help(client, entry, number):
+    """The work of one helper. It runs twice, so that one file is downloaded while the other is uploaded, and more often
+    for a Premium account that only uploads."""
     told = False
     while workers.get(client.me.id) is entry:  # before Python 3.12, wait_for() can swallow the cancelling
         try:
@@ -153,12 +182,15 @@ async def _help(client, entry, first):
                 _state(client, entry, "paused" if not entry["on"] else "nothing to do")
                 await auto_worker._sleep_or_wake(5)
                 continue
+            if number > 1 and not _only_uploads(client):
+                await asyncio.sleep(5)
+                continue
             if entry["rests"]:
                 _state(client, entry, entry["rests"])
                 await asyncio.sleep(2)
                 continue
             if entry["allowed"] != pipe["pid"]:
-                if not first:  # one of the two asks for the rights
+                if number:  # only one of them asks for the rights
                     await asyncio.sleep(2)
                     continue
                 if not client.me.is_bot:
@@ -175,10 +207,11 @@ async def _help(client, entry, first):
                     continue
                 entry["allowed"], told = pipe["pid"], False
             async with auto_worker._starting:
-                downloads = _downloads(client)
-                full = None if downloads else await auto_worker._server_full()
-                job = None if downloads or full else await _claim_for(client)
-            if downloads:
+                loader = _free_loader(client, entry)
+                full = await auto_worker._server_full() if loader else None
+                job = await _claim_for(client) if loader and not full else None
+            if not loader:
+                _state(client, entry, "working")
                 await asyncio.sleep(2)
                 continue
             if not job:
@@ -188,7 +221,7 @@ async def _help(client, entry, first):
             _state(client, entry, "working")
             entry["busy"] += 1
             try:
-                pause = await auto_worker._process_safely(job, client)
+                pause = await auto_worker._process_safely(job, client, None if loader is client else loader)
             finally:
                 entry["busy"] -= 1
             if pause is None:  # an error: maybe the bot lost its rights

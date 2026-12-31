@@ -61,7 +61,8 @@ _user: Client = None
 _wake = asyncio.Event()     # there is a file to rename
 _posted = asyncio.Event()   # there is something to read in a source channel
 _tasks = []
-_running = {}   # job number -> {"job", "cancel", "need": bytes on the disk}, the files being renamed now
+_running = {}   # job number -> {"job", "cancel", "need": bytes on the disk, "helper", "loader": the helper that downloads it
+                # for the other one}, the files being renamed now
 _pipes = []     # all pipelines, on or off
 _first = {}     # source chat id -> first new post seen, for pipelines that start with it
 _newest = {}    # source chat id -> newest post seen
@@ -485,9 +486,9 @@ def _took(began):
     return f"{minutes} min {seconds} s" if minutes else f"{seconds} s"
 
 
-async def _process_safely(job, helper=None):
+async def _process_safely(job, helper=None, loader=None):
     """Returns the seconds that the helper bot must wait now, or None after an error."""
-    _running[job["jid"]] = {"job": job, "cancel": False, "need": 0, "helper": helper}
+    _running[job["jid"]] = {"job": job, "cancel": False, "need": 0, "helper": helper, "loader": loader}
     workdir = os.path.join(WORK_ROOT, str(job["jid"]))
     try:
         _note(job, "takes %s (%s), try %s", job.get("new_name") or job.get("file_name"), humanbytes(job.get("file_size")), job.get("attempts", 0) + 1)
@@ -614,6 +615,28 @@ def owner_tag(pipe, owner):
     return owner.get("name_tag") if pipe["name_tag"] is None else pipe["name_tag"]
 
 
+async def _load(job, loader, path, size):
+    """Another helper downloads the file for the one that uploads it. Returns None when that did not work."""
+    async def download():
+        msg = await loader.get_messages(job["src_chat"], job["src_msg_id"])  # everybody needs a file ID of their own
+        return await loader.download_media(msg, file_name=path, progress=_progress_cb(job, "downloading", loader))
+
+    entry = _running[job["jid"]]
+    _note(job, "%s downloads it", _name_of(loader))
+    task = entry["loading"] = asyncio.create_task(_with_floodwait(download, longest=LONG_WAIT))
+    try:
+        await asyncio.wait([task])
+    finally:
+        if entry["loader"]:  # not when remove_helper() has stopped it: a second time, it would not wait for the end
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        entry["loader"] = None
+    error = "it was stopped" if task.cancelled() else task.exception()
+    if not error and task.result() and os.path.getsize(task.result()) == size:
+        return task.result()
+    _note(job, "the download by %s did not work: %s", _name_of(loader), error or "the file is not complete")
+
+
 async def _process(job, workdir, helper=None):
     pipe = await qdb.get_pipeline(job["pid"])
     if not pipe:
@@ -669,7 +692,10 @@ async def _process(job, workdir, helper=None):
     # The sender's file name must not choose the path. A file without a name gets a safe one from the library.
     sender_name = getattr(media, "file_name", None)
     local_name = "file" + split_ext(sender_name)[1] if sender_name else ""
-    path = await _with_floodwait(lambda: client.download_media(
+    loader = _running[job["jid"]]["loader"]
+    path = await _load(job, loader, os.path.join(workdir, local_name), size) if loader else None
+    _check_cancel(job)
+    path = path or await _with_floodwait(lambda: client.download_media(
         msg, file_name=os.path.join(workdir, local_name), progress=_progress_cb(job, "downloading", client)), longest=longest)
     _check_cancel(job)
     if not path or not os.path.exists(path):

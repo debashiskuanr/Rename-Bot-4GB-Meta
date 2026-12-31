@@ -18,7 +18,7 @@ from pyrogram.errors import FloodWait
 from pyrogram.file_id import FileId
 
 from config import API_HASH, API_ID
-from helper.mass_renamer.fast import FastClient
+from helper.mass_renamer.fast import ACCOUNT_UPLOADS, FastClient
 
 log = logging.getLogger("helpers")
 
@@ -36,7 +36,8 @@ def _answer(n, **answer):
 
 async def _connect(order):
     client = FastClient(f"transfer_{order['helper']}", api_id=API_ID, api_hash=API_HASH, in_memory=True, no_updates=True,
-                        session_string=order["session"])
+                        session_string=order["session"],
+                        max_concurrent_transmissions=ACCOUNT_UPLOADS if order["me"]["is_premium"] else 1)
     await client.connect()
     client.me, client.fast = SimpleNamespace(id=order["helper"], **order["me"]), 2
     return client

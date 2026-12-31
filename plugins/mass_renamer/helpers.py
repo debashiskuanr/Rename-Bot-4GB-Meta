@@ -40,7 +40,8 @@ async def helpers_page():
             "The helpers download and upload them, all at the same time.\n\n"
             "⚡ Fast: the helper transfers several parts of a file at once.\n"
             "🚀 Extra fast: it also uses several connections for each upload. Try it with one helper first.\n"
-            "🧩 More cores: extra fast, and the transfers run in other programs, so they can use more processor cores.\n")
+            "🧩 More cores: extra fast, and the transfers run in other programs, so they can use more processor cores. "
+            "A 💎 account then only uploads, two files at once, and the bots download them.\n")
     text += f"\n🖥 <b>Server:</b> {await worker.server()}\n"
     for doc in own + docs:
         entry = worker.workers.get(doc["_id"], {"files": 0, "bytes": 0})
