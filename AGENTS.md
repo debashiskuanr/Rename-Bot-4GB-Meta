@@ -14,28 +14,33 @@ It looked almost 3 times faster on a PC, but the real server got slower:
 | Coming in | 25 MB/s | **44 MB/s** |
 | Going out | 35 MB/s | **53 MB/s** |
 
-- The processor, the disk and the line had room, but most connections only waited. Most likely Telegram answers late when a
-  bot asks for many parts at once. This is not proven.
+- The processor, the disk and the line had room, but most connections only waited. The reason is not proven. At that time all
+  transfers shared one full program (see the next part), so that may have been it, and not Telegram.
 - A file is written in order, so one late part stops all its connections. In a test, one connection that was 20 times
-  slower than the others brought a file down from 12 to 1.4 MB/s. One connection alone makes about 4.
+  slower than the others brought a file down from 12 to 1.4 MB/s. One connection alone can make 14 MB/s (31 December).
 - **Keep the current way:** 1 connection for a download (`DOWN`), 4 connections for an upload of an extra fast helper
   (`CONNECTIONS`, `EXTRA_UP`), all in `helper/mass_renamer/fast.py`.
 
-## Speed: what was tried (30 December 2026, times in UTC)
+## Speed: what was tried (30 and 31 December 2026, times in UTC)
 
-The server had 2 cores (AWS t2.large, us-east-1). 10 helper bots and 1 Premium account worked at the same time.
+Until 18:31 the server had 2 cores (AWS t2.large, us-east-1), with 10 helper bots and 1 Premium account. Since then it has
+4 cores and a line of 1 Gbit/s in each direction, and on 31 December there were 14 bots and 1 account.
 
 | When | Change | Before | After | Result |
 |---|---|---|---|---|
 | 09:26 | 4 connections for each upload (90eb5f2) | 2.9 MB/s per file | 4.8 to 9.5 MB/s | kept |
-| 10:55 | Metadata changed inside the MKV file, no second copy (0f2f45a) | 51.8 GB per half hour | 70.7 GB | kept, best step |
+| 10:55 | Metadata changed inside the MKV file, no second copy (0f2f45a) | 51.8 GB per half hour | 70.7 GB | kept |
 | 12:17 | Encryption with `cryptg` (fc7d3ce) | processor 83% busy | 64%, same total speed | kept |
 | 14:15 | 4 connections for each download (23b3f60) | 46 MB/s in | 25 MB/s in | **undone** |
-| 14:41 | Back to 1 connection for each download (430369c) | 25 MB/s in | 44 MB/s in | runs now |
+| 14:41 | Back to 1 connection for each download (430369c) | 25 MB/s in | 44 MB/s in | kept |
+| 16:33 | Parts of an upload are read in a thread (256537a) | 71.7 GB per half hour | 77.4 GB | kept |
+| 18:31 | Server with 4 cores, same code | 77.4 GB per half hour | 80.8 GB | runs now |
+| 31 Dec 02:30 | Transfers of all bots in 3 other programs (6376ba1) | 80.8 GB per half hour | 173.8 GB | runs now, best step |
 
-- **The limit is the download:** about 4 MB/s for each helper. Uploads make about 9 MB/s and wait for downloads.
-- **Next idea, not tested yet:** more helpers instead of more connections. Add one, then compare. If Telegram limits the
-  whole server and not each bot, this won't help either.
+- **The limit was our one main program, not Telegram.** With all transfers in it, each bot made about 4 MB/s down and 6 up. The
+  first bot whose transfers ran in another program made 14 down and 16 up at the same time.
+- **Now the limit is the line:** up to 96% full in one direction. 8 to 9 bots at full speed fill it, so more bots don't help.
+- Telegram now asks for short waits (1 to 7 seconds, about 70 in half an hour for all helpers). They cost almost nothing.
 - Files over 2 GB need a Telegram Premium account. One account makes only about 2 MB/s, so these files take the longest.
 
 **How to test a speed idea**
