@@ -36,10 +36,13 @@ Until 18:31 the server had 2 cores (AWS t2.large, us-east-1), with 10 helper bot
 | 16:33 | Parts of an upload are read in a thread (256537a) | 71.7 GB per half hour | 77.4 GB | kept |
 | 18:31 | Server with 4 cores, same code | 77.4 GB per half hour | 80.8 GB | runs now |
 | 31 Dec 02:30 | Transfers of all bots in 3 other programs (6376ba1) | 80.8 GB per half hour | 173.8 GB | runs now, best step |
+| 31 Dec 13:38 | New connection when Telegram does not answer for 15 seconds (d213205) | 47 MB/s in, 44 out, 6 failed tries in 10 minutes | 37 in, 29 out, none failed | **undone** |
 
 - **The limit was our one main program, not Telegram.** With all transfers in it, each bot made about 4 MB/s down and 6 up. The
   first bot whose transfers ran in another program made 14 down and 16 up at the same time.
 - **Now the limit is the line:** up to 96% full in one direction. 8 to 9 bots at full speed fill it, so more bots don't help.
+- **A slow file must not keep a helper busy.** With d213205 no file failed, but some downloads held their helper for 17 to 32 minutes.
+  Without it the helper gives up after about 3 minutes and takes the next file. That is probably why it was slower.
 - Telegram now asks for short waits (1 to 7 seconds, about 70 in half an hour for all helpers). They cost almost nothing.
 - Files over 2 GB need a Telegram Premium account. One account makes only about 2 MB/s, so these files take the longest.
 
