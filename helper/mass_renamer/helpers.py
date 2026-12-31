@@ -117,19 +117,20 @@ async def switch(uid, on):
 
 
 def speed_of(doc):
-    """0 normal, 1 fast, 2 extra fast, 3 extra fast in another program. That one has a field of its own, because older versions
-    of the bot know only 0 to 2."""
-    return 3 if doc.get("own_program") else int(doc.get("fast", 0))
+    """0 normal, 1 fast, 2 extra fast, 3 extra fast in another program, 4 there with bbr. The last two have fields of their own,
+    because older versions of the bot don't know them."""
+    return 3 + bool(doc.get("bbr")) if doc.get("own_program") else int(doc.get("fast", 0))
 
 
 async def set_fast(uid, fast):
     """How fast this helper transfers from its next file on, see speed_of()."""
-    await logins.update_one({"_id": uid}, {"$set": {"fast": min(fast, 2), "own_program": fast == 3}})
+    await logins.update_one({"_id": uid}, {"$set": {"fast": min(fast, 2), "own_program": fast >= 3, "bbr": fast == 4}})
     if uid in worker.workers:
         client = worker.workers[uid]["client"]
         client.fast = fast
         log.info("Helper %s: %s from the next file on", worker.name_of(client),
-                 ("normal transfers", "fast transfers", "extra fast transfers", "extra fast transfers in another program")[fast])
+                 ("normal transfers", "fast transfers", "extra fast transfers", "extra fast transfers in another program",
+                  "extra fast transfers in another program with bbr")[fast])
 
 
 async def remove(uid):

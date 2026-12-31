@@ -7,7 +7,7 @@ from pyrogram import Client, filters
 
 from config import ADMINS
 from helper.mass_renamer import helpers, worker
-from helper.mass_renamer.fast import SIGNS
+from helper.mass_renamer.fast import SIGNS, has_bbr
 from helper.menus import ask, esc, keyboard, show
 from helper.progress import humanbytes
 
@@ -19,8 +19,9 @@ ASK = {
             "⚠️ A session text opens the whole account. Only use your own accounts.",
 }
 
-SPEEDS = ("slow", "fast", "extra", "own")
-NEXT = (("⚡ Fast", "fast"), ("🚀 Extra fast", "extra"), ("🧩 More cores", "own"), ("🐢 Normal", "slow"))  # the button at each speed
+SPEEDS = ("slow", "fast", "extra", "own", "bbr")
+NEXT = (("⚡ Fast", "fast"), ("🚀 Extra fast", "extra"), ("🧩 More cores", "own"), ("📡 bbr", "bbr"),
+        ("🐢 Normal", "slow"))  # the button at each speed
 
 LOGIN = {"bot": r"(?<!\d)\d{6,}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])", "user": r"[A-Za-z0-9_-]{200,}={0,2}"}
 
@@ -41,7 +42,9 @@ async def helpers_page():
             "⚡ Fast: the helper transfers several parts of a file at once.\n"
             "🚀 Extra fast: it also uses several connections for each upload. Try it with one helper first.\n"
             "🧩 More cores: extra fast, and the transfers run in other programs, so they can use more processor cores. "
-            "A 💎 account then only uploads, two files at once, and the bots download them.\n")
+            "A 💎 account then only uploads, two files at once, and the bots download them.\n"
+            "📡 bbr: like 🧩, but it sends in another way, for a line that loses data. Try it with one helper first."
+            f"{'' if has_bbr() else ' ⚠️ This server does not have it yet, so it works like 🧩.'}\n")
     text += f"\n🖥 <b>Server:</b> {await worker.server()}\n"
     for doc in own + docs:
         entry = worker.workers.get(doc["_id"], {"files": 0, "bytes": 0})
@@ -57,7 +60,7 @@ async def helpers_page():
         *[[(f"{'⏸' if d['on'] else '▶️'} {d['name'][:25]}", f"hl:{'off' if d['on'] else 'on'}:{d['_id']}"),
            (NEXT[helpers.speed_of(d)][0], f"hl:{NEXT[helpers.speed_of(d)][1]}:{d['_id']}"),
            ("🗑 Remove", f"hl:ask:{d['_id']}")] for d in docs],
-        [("🚀 All bots: extra fast", "hl:all:extra") if min(bots) == 3 else ("🧩 All bots: more cores", "hl:all:own")] if bots else [],
+        [("🚀 All bots: extra fast", "hl:all:extra") if min(bots) >= 3 else ("🧩 All bots: more cores", "hl:all:own")] if bots else [],
         [("➕ Add a bot", "hl:add:bot"), ("➕ Add an account", "hl:add:user")],
         [("🔄 Refresh", "hl"), ("🔙 Back", "lib")],
     )
@@ -99,7 +102,7 @@ async def change_all(bot, query):
     await show(query.message, *await helpers_page())
 
 
-@Client.on_callback_query(filters.user(ADMINS) & filters.regex(r"^hl:(on|off|slow|fast|extra|own|ask|del):(\d+)$"))
+@Client.on_callback_query(filters.user(ADMINS) & filters.regex(r"^hl:(on|off|slow|fast|extra|own|bbr|ask|del):(\d+)$"))
 async def change_helper(bot, query):
     action, uid = query.matches[0].group(1), int(query.matches[0].group(2))
     if action == "ask":

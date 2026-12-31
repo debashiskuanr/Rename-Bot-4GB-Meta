@@ -73,7 +73,7 @@ def _program_of(uid):
 async def transfer(client, size, progress, progress_args=(), **what):
     """Let another program do a download or an upload for this helper. Returns its answer. what: see transfer.py"""
     me = client.me
-    what.update(size=size, helper=me.id, session=await client.export_session_string(),
+    what.update(size=size, helper=me.id, bbr=client.fast == 4, session=await client.export_session_string(),
                 me={"username": me.username, "first_name": me.first_name, "is_premium": me.is_premium})
     program = _program_of(me.id)
     for _ in range(TRIES):

@@ -1,7 +1,7 @@
 """One of the programs that only download and upload. The bot starts it (programs.py): python -m helper.mass_renamer.transfer
 
-Orders, one line of JSON each:  {"n": 7, "size", "helper", "session", "me", and "get": file ID, "to": [folder, name]
-                                                                        or "put": path}, {"stop": 7}, {"forget": helper}
+Orders, one line of JSON each:  {"n": 7, "size", "helper", "bbr", "session", "me", and "get": file ID, "to": [folder, name]
+                                                                               or "put": path}, {"stop": 7}, {"forget": helper}
 Answers:  {"n": 7, "at": bytes} while it runs, then one of "done": path or [id, parts, name], "wait": seconds, "error", "stopped"
 """
 import asyncio
@@ -18,13 +18,13 @@ from pyrogram.errors import FloodWait
 from pyrogram.file_id import FileId
 
 from config import API_HASH, API_ID
-from helper.mass_renamer.fast import ACCOUNT_UPLOADS, FastClient
+from helper.mass_renamer.fast import ACCOUNT_UPLOADS, BbrTCP, FastClient, has_bbr, name_of
 
 log = logging.getLogger("helpers")
 
 EVERY = 0.5  # seconds between two answers about the progress of a transfer
 
-_clients = {}  # Telegram ID -> the task that connects this helper
+_clients = {}  # (Telegram ID, with bbr?) -> the task that connects this helper
 _running = {}  # number of the transfer -> its task
 _out = None
 
@@ -37,22 +37,26 @@ def _answer(n, **answer):
 async def _connect(order):
     client = FastClient(f"transfer_{order['helper']}", api_id=API_ID, api_hash=API_HASH, in_memory=True, no_updates=True,
                         session_string=order["session"],
-                        max_concurrent_transmissions=ACCOUNT_UPLOADS if order["me"]["is_premium"] else 1)
+                        max_concurrent_transmissions=ACCOUNT_UPLOADS if order["me"]["is_premium"] else 1,
+                        **({"protocol_factory": BbrTCP} if order["bbr"] else {}))
     await client.connect()
     client.me, client.fast = SimpleNamespace(id=order["helper"], **order["me"]), 2
+    if order["bbr"]:
+        log.info("Helper %s: %s", name_of(client), "sends with bbr" if has_bbr() else
+                 "bbr is not available on this server, so it sends as before")
     return client
 
 
 async def _client_of(order):
-    uid = order["helper"]
-    task = _clients.get(uid)
+    key = order["helper"], order["bbr"]  # a switched helper gets new connections
+    task = _clients.get(key)
     if not task:
-        task = _clients[uid] = asyncio.create_task(_connect(order))
+        task = _clients[key] = asyncio.create_task(_connect(order))
     try:
         return await asyncio.shield(task)  # its other transfer may wait for it too
     except Exception:
-        if _clients.get(uid) is task:
-            del _clients[uid]  # the next transfer tries it again
+        if _clients.get(key) is task:
+            del _clients[key]  # the next transfer tries it again
         raise
 
 
@@ -86,8 +90,8 @@ async def _stop(task):
         await asyncio.wait([task], timeout=0.5)
 
 
-async def _forget(uid):
-    client = await _clients.pop(uid)
+async def _forget(key):
+    client = await _clients.pop(key)
     for session in [*client.media_sessions.values(), *client.sessions.values()]:
         await session.stop()
     await client.disconnect()
@@ -108,8 +112,8 @@ async def main():
             if order["stop"] in _running:
                 asyncio.create_task(_stop(_running[order["stop"]]))
         elif "forget" in order:
-            if order["forget"] in _clients:
-                asyncio.create_task(_forget(order["forget"]))
+            for key in [key for key in _clients if key[0] == order["forget"]]:
+                asyncio.create_task(_forget(key))
         else:
             n = order["n"]
             task = _running[n] = asyncio.create_task(_transfer(order))

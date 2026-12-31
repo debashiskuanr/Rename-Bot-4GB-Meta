@@ -75,6 +75,8 @@ Until 18:31 the server had 2 cores (AWS t2.large, us-east-1), with 10 helper bot
 - A Premium account on 🧩 only uploads, two files at once (`ACCOUNT_UPLOADS` in `fast.py`). Bots download its files,
   and up to 3 of them wait ready on the disk (`READY` in `worker.py`). When a bot can't do it, the account downloads the
   file itself.
+- 📡 is 🧩 with `bbr` (`BbrTCP` in `fast.py`): Linux then does not slow down so much when packets get lost on the way. Only the
+  owner of the machine can make `bbr` available; without it 📡 works like 🧩. Not tried on the server yet (31 December).
 - A helper downloads its next file while it uploads the last one. No new file starts when memory or storage is short.
 - A file that fails is tried 3 times. When Telegram asks for a long wait, the file goes back into the queue.
 - It will be deleted when the work is finished. `helper/mass_renamer/__init__.py` says how.

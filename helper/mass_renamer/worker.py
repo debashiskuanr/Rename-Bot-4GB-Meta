@@ -55,7 +55,8 @@ def add_helper(client, on=True):
     entry["task"] = asyncio.create_task(_help_at_once(client, entry), name=f"helper-{client.name}")
     log.info("Helper %s is connected (%s)%s", name_of(client), "bot, files up to 2 GB" if client.me.is_bot else
              "Premium account, files over 2 GB" if client.me.is_premium else "account WITHOUT Premium, files up to 2 GB",
-             ("", ", fast transfers", ", extra fast transfers", ", extra fast transfers in another program")[getattr(client, "fast", 0)]
+             ("", ", fast transfers", ", extra fast transfers", ", extra fast transfers in another program",
+              ", extra fast transfers in another program with bbr")[getattr(client, "fast", 0)]
              + ("" if on else ", paused"))
 
 
@@ -155,7 +156,7 @@ def _downloads(client):
 
 
 def _only_uploads(client):
-    return client.me.is_premium and getattr(client, "fast", 0) == 3
+    return client.me.is_premium and getattr(client, "fast", 0) >= 3
 
 
 def _free_loader(client, entry):

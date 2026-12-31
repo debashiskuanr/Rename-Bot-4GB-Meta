@@ -5,11 +5,13 @@ import asyncio
 import logging
 import os
 import random
+import socket
 import time
 from collections import deque
 from types import SimpleNamespace
 
 from pyrogram import Client, StopTransmission, raw
+from pyrogram.connection.transport import TCPAbridged
 from pyrogram.crypto import aes
 from pyrogram.errors import FloodPremiumWait, FloodWait
 from pyrogram.file_id import FileType
@@ -31,7 +33,7 @@ UP_PART = MB // 2
 SMALL = 10 * MB      # smaller files go the normal way: Telegram wants them in another form
 LONGEST_WAIT = 30    # seconds; for a longer one the file goes back in the queue
 TRIES = 3            # for a part that comes back wrong
-SIGNS = ("", " ⚡", " 🚀", " 🧩")  # normal, fast, extra fast, own program: behind the name of a helper
+SIGNS = ("", " ⚡", " 🚀", " 🧩", " 📡")  # normal, fast, extra fast, own program, the same with bbr: behind the name of a helper
 BIG = (FileType.VIDEO, FileType.DOCUMENT, FileType.AUDIO)
 
 try:
@@ -47,8 +49,31 @@ else:
     aes.ige256_encrypt, aes.ige256_decrypt = cryptg.encrypt_ige, _decrypt
 
 
+class BbrTCP(TCPAbridged):
+    """A connection that sends with bbr: Linux then does not slow down so much when packets get lost on a long way."""
+
+    async def connect(self, address):
+        await super().connect(address)
+        use_bbr(self.writer.get_extra_info("socket"))
+
+
+def use_bbr(sock):
+    """Returns False when the server doesn't have bbr or doesn't allow it. The connection then goes on as before."""
+    try:
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_CONGESTION, b"bbr")
+        return True
+    except (AttributeError, OSError):  # AttributeError: not on Linux
+        return False
+
+
+def has_bbr():
+    with socket.socket() as sock:
+        return use_bbr(sock)
+
+
 class FastClient(Client):
-    # 1: fast, 2: extra fast, 3: the same in another program; the admin switches it on the Helpers page, from the next file on
+    # 1: fast, 2: extra fast, 3: the same in another program, 4: there with bbr; the admin switches it on the Helpers page,
+    # from the next file on
     fast = 0
 
     async def _part(self, session, query, is_good, window):
@@ -73,7 +98,7 @@ class FastClient(Client):
 
     async def handle_download(self, packet):
         file_id, folder, name, in_memory, size, progress, progress_args = packet
-        if self.fast == 3 and not in_memory and size > SMALL and file_id.file_type in BIG:
+        if self.fast >= 3 and not in_memory and size > SMALL and file_id.file_type in BIG:
             try:
                 return await programs.transfer(self, size, progress, progress_args, get=file_id.encode(),
                                                to=[str(folder), name])
@@ -115,7 +140,7 @@ class FastClient(Client):
         size = os.path.getsize(path) if isinstance(path, str) else 0
         if not self.fast or file_id is not None or not SMALL < size <= (4000 if self.me.is_premium else 2000) * MB:
             return await super().save_file(path, file_id, file_part, progress, progress_args)
-        if self.fast == 3:
+        if self.fast >= 3:
             try:
                 number, total, name = await programs.transfer(self, size, progress, progress_args, put=path)
                 return raw.types.InputFileBig(id=number, parts=total, name=name)
