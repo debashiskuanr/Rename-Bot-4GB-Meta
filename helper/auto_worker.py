@@ -67,6 +67,7 @@ _pipes = []     # all pipelines, on or off
 _first = {}     # source chat id -> first new post seen, for pipelines that start with it
 _newest = {}    # source chat id -> newest post seen
 _starting = asyncio.Lock()  # the bots look one after the other whether the server has room for a file
+_memory = None  # the server's memory at the last look
 
 
 class PermanentError(Exception):
@@ -432,11 +433,22 @@ async def _run():
             await asyncio.sleep(10)
 
 
+def memory():
+    """The server's memory. In a container, Linux gives no numbers for a moment now and then: then the last ones count."""
+    global _memory
+    try:
+        _memory = psutil.virtual_memory()
+    except KeyError:
+        if not _memory:
+            raise
+    return _memory
+
+
 async def _server_full():
     """What the server has too little of for one more file, or None. One file can always run."""
     if not _running:
         return None
-    if psutil.virtual_memory().available < FREE_MEMORY + FILE_MEMORY * (len(_running) + 1):
+    if memory().available < FREE_MEMORY + FILE_MEMORY * (len(_running) + 1):
         return "memory"
     if await asyncio.to_thread(psutil.cpu_percent, 0.5) > BUSY_PROCESSOR:
         return "processor"
