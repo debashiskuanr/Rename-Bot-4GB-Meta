@@ -96,8 +96,6 @@ async def transfer(client, size, progress, progress_args=(), **what):
             del program.answers[n]
         if "wait" in answer:
             raise FloodWait(answer["wait"])
-        if "lost" in answer:
-            raise ConnectionError(answer["lost"])
         if "error" in answer:
             raise RuntimeError(answer["error"])
         if "done" in answer:

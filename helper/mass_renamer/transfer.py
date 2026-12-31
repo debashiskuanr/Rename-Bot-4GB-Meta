@@ -2,8 +2,7 @@
 
 Orders, one line of JSON each:  {"n": 7, "size", "helper", "session", "me", and "get": file ID, "to": [folder, name]
                                                                         or "put": path}, {"stop": 7}, {"forget": helper}
-Answers:  {"n": 7, "at": bytes} while it runs, then one of "done": path or [id, parts, name], "wait": seconds, "lost": error,
-          "error", "stopped"
+Answers:  {"n": 7, "at": bytes} while it runs, then one of "done": path or [id, parts, name], "wait": seconds, "error", "stopped"
 """
 import asyncio
 import json
@@ -76,8 +75,6 @@ async def _transfer(order):
         _answer(n, done=done)
     except FloodWait as e:
         _answer(n, wait=e.value)
-    except (TimeoutError, ConnectionError) as e:  # Telegram did not answer. That happens, and the file is tried again
-        _answer(n, lost=f"{type(e).__name__}: {e}")
     except Exception as e:
         log.exception("A transfer of helper %s failed", order["helper"])
         _answer(n, error=f"{type(e).__name__}: {e}")

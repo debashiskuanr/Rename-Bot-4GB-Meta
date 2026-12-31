@@ -105,7 +105,7 @@ def big_helper():
 
 async def server():
     """The server's storage, memory and processor, in words."""
-    disk, memory = shutil.disk_usage("."), auto_worker.memory()
+    disk, memory = shutil.disk_usage("."), psutil.virtual_memory()
     return (f"{humanbytes(disk.free)} of {humanbytes(disk.total)} storage free, {humanbytes(memory.available)} of "
             f"{humanbytes(memory.total)} memory free, processor {await asyncio.to_thread(psutil.cpu_percent, 0.5):.0f}% busy")
 
