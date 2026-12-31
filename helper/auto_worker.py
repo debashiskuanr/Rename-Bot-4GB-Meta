@@ -536,14 +536,19 @@ async def _process_safely(job, helper=None, loader=None):
     except Exception as e:
         final = isinstance(e, PermanentError)
         error = str(e) if final else f"{type(e).__name__}: {e}"
+        tries = job.get("attempts", 0) + 1
+        lost = isinstance(e, (TimeoutError, ConnectionError)) and tries < qdb.MAX_ATTEMPTS  # happens, only the last try is an error
         pipe = await qdb.get_pipeline(job["pid"])
-        _note(job, "ERROR %s", error)
+        if lost:
+            _note(job, "waits, connection failed on try %s of %s, trying again", tries, qdb.MAX_ATTEMPTS)
+        else:
+            _note(job, "ERROR %s", error)
         if not pipe:
             await qdb.mark(job["_id"], "skipped", "deleted in Auto Rename")
         elif not helper and await _paused_without_rights(pipe) or helper and await _lost_rights(pipe, helper):
             await qdb.requeue(job["_id"])
         else:
-            if not final:
+            if not final and not lost:
                 log.exception("Auto Rename #%s: file #%s failed (%s)", job["pid"], job["jid"], job.get("file_name"))
             if await qdb.fail(job, error, retry=not final):
                 await _notify_failure(job, error)
