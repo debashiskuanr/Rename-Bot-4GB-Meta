@@ -206,6 +206,9 @@ __What Do You Want Me To Do With This File ?__
                                 InlineKeyboardButton("⚡Instant Lᴀɴɢ Dᴇᴛᴇᴄᴛ", callback_data = "ffprobe_detect_language"),
                             ],
                             [
+                                InlineKeyboardButton("🚀 TinyASR Lᴀɴɢ Dᴇᴛᴇᴄᴛ", callback_data = "tiny_detect_language"),
+                            ],
+                            [
                                 InlineKeyboardButton("🖼  𝗗𝗼𝘄𝗻𝗹𝗼𝗮𝗱 𝗧𝗵𝘂𝗺𝗯", callback_data="getthumb"),
                                 *cover_button
                             ],
@@ -260,6 +263,9 @@ __What Do You Want Me To Do With This File ?__
                         ],
                         [
                             InlineKeyboardButton("⚡Instant Lᴀɴɢ Dᴇᴛᴇᴄᴛ", callback_data = "ffprobe_detect_language"),
+                        ],
+                        [
+                            InlineKeyboardButton("🚀 TinyASR Lᴀɴɢ Dᴇᴛᴇᴄᴛ", callback_data = "tiny_detect_language"),
                         ],
                         [
                             InlineKeyboardButton("🖼  𝗗𝗼𝘄𝗻𝗹𝗼𝗮𝗱 𝗧𝗵𝘂𝗺𝗯", callback_data="getthumb"),

@@ -64,6 +64,7 @@ Until 18:31 the server had 2 cores (AWS t2.large, us-east-1), with 10 helper bot
 | Start, settings | `bot.py`, `config.py` (values come from `.env`) |
 | Auto Rename: a source channel is renamed file by file | `helper/auto_worker.py`, `helper/queue_db.py`, `plugins/auto_rename.py` |
 | Names, metadata, pictures | `helper/name_cleaner.py`, `helper/smart_name.py`, `helper/media_tools.py`, `helper/pictures.py` |
+| Spoken language | Whisper: `helper/ai_language_detector.py`; TinyASR, its own button: `helper/tiny_language.py`, `helper/tinyasr/` |
 | Mass Renamer: one-time work on a prepared list | `helper/mass_renamer/`, `plugins/mass_renamer/` |
 
 **Mass Renamer**
