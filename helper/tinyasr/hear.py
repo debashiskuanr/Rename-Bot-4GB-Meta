@@ -1,10 +1,12 @@
-"""What TinyASR hears in single parts of sound. It runs as a program of its own (see helper/tiny_language.py), so that an
-error in the library can't stop the bot, and its memory is free again afterwards.
+"""What TinyASR hears in parts of sound. It runs as a program of its own (see helper/tiny_language.py), so that an error in
+the library can't stop the bot, and its memory is free again afterwards.
 
-    python3 hear.py            says whether it works on this machine
-    python3 hear.py FILE ...   prints {file: [seconds of speech, {language: chance}]}
+    python3 hear.py                        says whether it works on this machine
+    python3 hear.py more|last FOLDER ...   prints {folder: [[seconds of speech, {language: chance}], ...]}
 
-The files are raw sound: 16 kHz, one channel, 32-bit floats."""
+A folder has the parts of one audio track, raw sound in 16 kHz, one channel, 32-bit floats. Their speech is joined, so that
+TinyASR always gets the most it can hear at once. What is left over waits in FOLDER.rest for the next parts; with "last" it
+is heard too."""
 import ctypes as C
 import json
 import os
@@ -13,6 +15,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RATE = 16000
+FULL = 30 * RATE * 4  # bytes of sound that TinyASR can hear at once, it ignores the rest
 
 
 def read(name):
@@ -40,20 +43,42 @@ def load():
     return lib, model, [lib.tinylid_language(model, i).decode() for i in range(lib.tinylid_num_languages(model))]
 
 
-def hear(lib, model, codes, path):
+def floats(data):
+    return (C.c_float * (len(data) // 4)).from_buffer_copy(data[:len(data) // 4 * 4])
+
+
+def speech(lib, model, path):
+    """The sound without music, noise and silence"""
     with open(path, "rb") as f:
-        data = f.read()
-    count = len(data) // 4
-    sound, speech, chances = (C.c_float * count).from_buffer_copy(data[:count * 4]), (C.c_float * count)(), (C.c_float * len(codes))()
-    found = lib.tinylid_speech(model, sound, count, speech) if count else 0  # music, noise and silence are left out
-    if found < RATE or lib.tinylid_predict(model, speech, found, RATE, 0, chances):
+        sound = floats(f.read())
+    out = (C.c_float * len(sound))()
+    found = lib.tinylid_speech(model, sound, len(sound), out) if len(sound) else 0
+    return bytes(out)[:max(0, found) * 4]
+
+
+def language(lib, model, codes, data):
+    sound, chances = floats(data), (C.c_float * len(codes))()
+    if len(sound) < RATE or lib.tinylid_predict(model, sound, len(sound), RATE, 0, chances):
         return [0, {}]
-    return [round(found / RATE, 1), {code: round(chance, 4) for code, chance in zip(codes, chances) if chance > .002}]
+    return [round(len(sound) / RATE, 1), {code: round(chance, 4) for code, chance in zip(codes, chances) if chance > .002}]
+
+
+def hear(lib, model, codes, folder, last):
+    data, rest = b"", folder + ".rest"
+    if os.path.exists(rest):
+        with open(rest, "rb") as f:
+            data = f.read()
+    for name in sorted(os.listdir(folder)):
+        data += speech(lib, model, os.path.join(folder, name))
+    full = len(data) if last else len(data) // FULL * FULL
+    with open(rest, "wb") as f:
+        f.write(data[full:])
+    return [language(lib, model, codes, data[at:min(at + FULL, full)]) for at in range(0, full, FULL)]
 
 
 if __name__ == "__main__":
     tiny = load()
     if len(sys.argv) > 1:
-        print(json.dumps({path: hear(*tiny, path) for path in sys.argv[1:]}))
+        print(json.dumps({folder: hear(*tiny, folder, sys.argv[1] == "last") for folder in sys.argv[2:]}))
     else:
         print(f"TinyASR works here, it knows {len(set(tiny[2]) - {'other'})} languages")
