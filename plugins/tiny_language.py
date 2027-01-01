@@ -41,6 +41,6 @@ async def tiny_detect_language(bot, update):
             lines.append(f"▫️ <b>Audio Track {n}:</b> {html.escape(name)} ({certainty:.0%})")
             lines.append(f"      {HOW[how]}, {votes} of {everything} votes")
         else:
-            lines.append(f"▫️ <b>Audio Track {n}:</b> No clear speech found")
+            lines.append(f"▫️ <b>Audio Track {n}:</b> No clear language found")
     lines.append(f"\n⏱ <b>Total time:</b> {int(time.time() - started)}s, {parts} parts heard")
     await ms.edit("\n".join(lines))

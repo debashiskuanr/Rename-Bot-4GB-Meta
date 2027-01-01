@@ -2,8 +2,10 @@
 
 It is light but often unsure about a single part of a film. So it hears many parts from different times, each on its own.
 A part that is at least 70% sure votes. A language is sure when 3 parts vote for it and at most 30% vote for others; until
-then more parts are heard, up to 48. After that the average of all parts gives the most likely language.
-How this rule was found: 19 tracks of 10 films and 182 files without a known language, in January 2027."""
+then more parts are heard, up to 24. After that the average of all parts gives the most likely language.
+Hindi was often taken for Punjabi. Parts of 30 instead of 10 seconds and COMMON helped, cleaner sound did not.
+How this rule was found: 19 tracks of 10 films, 182 files without a known language and real Punjabi and Gujarati voices, in
+January 2027."""
 import asyncio
 import json
 import os
@@ -16,17 +18,22 @@ from iso639 import languages
 from helper.media_tools import lang_name, run
 
 HEAR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tinyasr", "hear.py")
-PARTS = (6, 12, 18, 24, 36, 48)  # of each track; the next step only for tracks that are not sure yet
-SECONDS = 10                     # of every part
-SPEECH = 2                       # seconds of it that must be speech
-VOTE = .7                        # a part votes from here
-VOTES, SHARE = 3, .7             # so many votes, and so much of all votes, make a language sure
-LIKELY = .4                      # the average of all parts that is good enough for "most likely"
-AT_ONCE = 3                      # parts that are fetched at the same time
+PARTS = (4, 6, 9, 12, 18, 24)  # of each track; the next step only for tracks that are not sure yet
+SECONDS = 30                   # of every part, TinyASR can't hear more at once
+SPEECH = 2                     # seconds of it that must be speech
+VOTE = .7                      # a part votes from here
+VOTES, SHARE = 3, .7           # so many votes, and so much of all votes, make a language sure
+LIKELY = .4                    # the average of all parts that is good enough for "most likely"
+AT_ONCE = 3                    # parts that are fetched at the same time
+# Percent of the files in our list. A common language counts a little more than a rare one that sounds like it. With a BONUS
+# of .4 real Punjabi was already taken for Hindi.
+COMMON = {"hi": 37, "en": 31, "ja": 6, "ta": 6, "te": 5, "ko": 5, "zh": 2, "yue": 2, "ml": 2, "bn": 1.5, "kn": 1.3, "mr": .7,
+          "es": .7, "pa": .4, "fr": .3, "gu": .2, "fa": .2, "tr": .2, "de": .2}
+RARE, BONUS = .1, .2
 
 
 def decide(parts):
-    """(language code, how, votes for it, all votes, certainty) or None without clear speech.
+    """(language code, how, votes for it, all votes, certainty) or None without a clear language.
     parts: [(seconds of speech, {language code: chance})], how: "sure", "likely" or "unsure"."""
     votes, certainty, average = Counter(), Counter(), Counter()
     for seconds, chances in parts:
@@ -34,6 +41,8 @@ def decide(parts):
             continue
         chances = dict(chances)
         chances["hi"] = chances.get("hi", 0) + chances.pop("ur", 0)  # they sound the same to the AI
+        chances = {code: chance * COMMON.get(code, RARE) ** BONUS for code, chance in chances.items()}
+        chances = {code: chance / sum(chances.values()) for code, chance in chances.items()}
         for code, chance in chances.items():
             average[code] += chance * seconds
         code, chance = max(chances.items(), key=lambda x: x[1])
